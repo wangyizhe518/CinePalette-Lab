@@ -1,0 +1,33 @@
+// Store the input thumbnail and a snapshot of each result so later catalog changes
+// cannot alter a saved match. Catalog thumbnails are kept separately for offline use.
+let database;
+function openDatabase() {
+  if (database) return database;
+  database = new Promise((resolve, reject) => {
+    const request = indexedDB.open('same-color-cinema', 1);
+    request.onupgradeneeded = () => {
+      request.result.createObjectStore('matches', { keyPath: 'id' });
+      request.result.createObjectStore('catalog');
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+    request.onblocked = () => reject(new Error('浏览器存储被占用'));
+  });
+  return database;
+}
+async function dbOperation(store, mode, action) {
+  const db = await openDatabase();
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction(store, mode);
+    const request = action(transaction.objectStore(store));
+    transaction.oncomplete = () => resolve(request.result);
+    transaction.onabort = () => reject(transaction.error);
+    transaction.onerror = () => reject(transaction.error);
+  });
+}
+const recordStore = {
+  all: () => dbOperation('matches', 'readonly', store => store.getAll()),
+  put: record => dbOperation('matches', 'readwrite', store => store.put(record)),
+  cached: () => dbOperation('catalog', 'readonly', store => store.get('posters')),
+  cache: films => dbOperation('catalog', 'readwrite', store => store.put(films, 'posters')),
+};

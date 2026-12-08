@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#ffffff"><title>同色银幕 · 电影色卡实验室</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script defer src="./film-data.js"></script><script defer src="./films.js"></script><script defer src="./palette.js"></script>
+  <script defer src="./catalog.js"></script><script defer src="./records.js"></script><script defer src="./app.js"></script>
+</head>
+<body>
+<header class="mast"><div class="shell mast-inner">
+  <a class="brand" href="#home"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span><b>同色银幕</b><span class="brand-sub">电影色卡实验室</span></a>
+  <button id="history-open" class="pill" aria-haspopup="dialog" aria-controls="history"><span class="clock-icon" aria-hidden="true"></span>我的匹配记录</button>
+</div></header>
+<main class="shell">
+  <section id="home-view">
+    <div id="home-slot"></div>
+    <div class="section-head"><div><h2>电影库</h2><p id="library-note" role="status"></p></div>
+      <label class="filter"><span class="sr">按上映年代筛选</span><select id="decade"><option value="all">全部年代</option></select></label>
+    </div>
+    <div id="library"></div>
+  </section>
+  <section id="result-view" hidden>
+    <div class="result-nav"><a href="#home">← 返回照片实验室</a></div>
+    <div id="result-summary"></div><div id="rematch-slot"></div>
+    <div class="section-head"><div><h2>同色电影推荐</h2><p>根据本次命中海报的五色，从其余获奖电影中选出。</p></div></div>
+    <div id="recommendations"></div>
+  </section>
+  <p class="notice" id="notice" role="status"></p>
+</main>
+<template id="lab-template"><section class="lab" aria-labelledby="lab-title">
+  <div class="lab-head"><h1 id="lab-title">照片实验室</h1><p id="lab-help">从一张照片的五种颜色，找到配色相近的电影海报。</p></div>
+  <div class="workspace"><div class="drop" id="drop">
+    <input id="file" type="file" accept="image/*" hidden>
+    <div class="drop-empty" id="drop-empty"><div class="swatch-fan" aria-hidden="true"><i></i><i></i><i></i></div>
+      <strong>将照片拖到这里</strong><span>JPG、PNG 或 WebP</span></div>
+    <img id="preview" alt="本次选取的照片" hidden>
+    <div class="photo-actions"><button class="small primary" id="pick">选择照片</button></div>
+  </div><div class="analyzer">
+    <h3 id="palette-heading">照片五色色卡</h3><div id="input-palette"></div>
+    <p id="input-status" class="muted" role="status">选取照片后，在这里查看色值与占比。</p>
+    <div class="match-actions"><button id="match" class="primary" disabled>开始匹配</button><button id="cancel" class="secondary" hidden>取消</button></div>
+  </div></div>
+</section></template>
+<dialog class="drawer" id="history" aria-labelledby="history-title">
+  <div class="drawer-head"><h2 id="history-title">我的匹配记录</h2><button class="close" id="history-close" aria-label="关闭记录面板">×</button></div>
+  <label class="search"><span aria-hidden="true">⌕</span><input id="search" type="search" placeholder="搜索电影片名" aria-label="搜索匹配电影片名"></label>
+  <div id="history-list"></div>
+</dialog>
+<footer><div class="shell footer-inner"><div><h2>关于项目</h2><p>个人非商业课程作业，首批收录历届奥斯卡最佳影片。照片在浏览器内提取五色，按颜色差异及面积占比匹配海报。</p>
+<p>匹配记录与照片缩略图保存在当前浏览器，清除站点数据会移除记录。</p></div>
+<div class="credits"><a href="https://www.themoviedb.org" target="_blank" rel="noreferrer">影片资料与海报 · TMDB ↗</a>
+<img src="./posters/tmdb.svg" alt="TMDB" width="72"><small>This product uses the TMDB API but is not endorsed or certified by TMDB.</small></div></div></footer>
+</body></html>

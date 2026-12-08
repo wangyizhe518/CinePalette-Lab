@@ -1,0 +1,4 @@
+.env
+node_modules/
+.film-import.lock
+.film-import-*.tmp
