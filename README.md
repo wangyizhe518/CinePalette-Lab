@@ -12,7 +12,7 @@ npm start
 
 浏览器打开 `http://localhost:3000`。也可双击 `index.html` 离线浏览电影库、上传照片和匹配海报。
 
-GitHub Pages 使用同一份本地片库。仓库的 Pages 发布来源可设为 `main` 分支的根目录。在线站点的海报、色卡和浏览器内的照片匹配由静态文件提供。TMDB 后台同步可在本地 Node.js 服务中使用。
+[在线展示地址](https://wangyizhe518.github.io/CinePalette-Lab/) 使用同一份本地片库。GitHub Pages 从 `main` 分支的根目录发布。在线站点的海报、色卡和浏览器内的照片匹配由静态文件提供。TMDB 后台同步可在本地 Node.js 服务中使用。
 
 ## 已收录哪些电影
 
