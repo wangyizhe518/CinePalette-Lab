@@ -18,8 +18,11 @@ a.poster {display:block}
 .film-page .pill {color:#eee;background:#303335;border-color:var(--line)}
 .film-page .drawer {color:#1c2022;--line:#e2e3e1;--tint:#f6f6f4;--muted:#65696c}
 .film-nav {margin-bottom:20px;font-size:14px;color:#d6d8d9}
-.film-frame {width:100%;aspect-ratio:16/9;background:#191b1c;position:relative}
-.film-frame img {display:block;width:100%;height:100%;object-fit:contain}
+.film-page main.shell {width:100%;container-type:inline-size}
+.film-page #film-view {width:min(1200px,calc(100% - clamp(32px,8vw,120px)));margin-inline:auto}
+.film-frame,.film-colors {width:100cqw;margin-inline:calc((100% - 100cqw)/2)}
+.film-frame {background:#191b1c;position:relative}
+.film-frame img {display:block;width:100%;height:auto}
 .film-frame span {position:absolute;inset:0;display:grid;place-items:center;color:#c7c9ca;border:1px solid var(--line);
   background:linear-gradient(to top right,transparent 49.9%,#484b4d 50%,transparent 50.1%),linear-gradient(to bottom right,transparent 49.9%,#484b4d 50%,transparent 50.1%)}
 .film-colors {display:flex;font-size:13px;color:#d0d2d3}
@@ -41,7 +44,7 @@ a.poster {display:block}
   .film-page .footer-inner {grid-template-columns:1fr;gap:16px}
 }
 
-.film-image {position:absolute;inset:0}
+
 .poster-next {position:absolute;right:12px;top:50%;transform:translateY(-50%);width:44px;height:44px;border-radius:50%;background:#fff;color:#202224;border:1px solid #0004;box-shadow:0 2px 8px #0004;font:32px/1 sans-serif}
 .poster-next:focus-visible {outline:3px solid white;outline-offset:3px}
 .poster-status {min-height:1.8em}
@@ -61,10 +64,10 @@ img.poster-image[data-src] {visibility:hidden}
   .workspace {grid-template-columns:minmax(0,1fr)}
   .brand-sub {display:none}
   .mast-inner {height:64px}
-  .film-page .film-frame {height:clamp(210px,60dvh,540px);aspect-ratio:auto}
+
 }
 @media (max-width:600px) {
-  .shell,.film-page .shell {width:calc(100% - 32px)}
+  .shell,.film-page .shell,.film-page #film-view {width:calc(100% - 32px)}
   main {padding-block:20px 40px}
   .mast-inner {gap:8px}
   .brand {gap:8px}
