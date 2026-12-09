@@ -3,10 +3,10 @@
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#ffffff"><title>同色银幕 · 电影色卡实验室</title>
-  <meta name="description" content="从照片中提取五种颜色，在历届奥斯卡最佳影片中寻找配色相近的电影。点开海报，查看横版宣传图、五色 HEX 色卡和影片故事。">
-  <link rel="stylesheet" href="./styles.css">
-  <script defer src="./film-data.js"></script><script defer src="./films.js"></script><script defer src="./palette.js"></script>
-  <script defer src="./catalog.js"></script><script defer src="./records.js"></script><script defer src="./app.js"></script>
+  <meta name="description" content="从照片中提取五种颜色，在历届奥斯卡最佳影片中寻找配色相近的电影。点开海报，查看对应版本的海报、五色 HEX 色卡和影片故事。">
+  <link rel="stylesheet" href="./styles.css?rev=mobile1">
+  <script defer src="./film-data.js?rev=poster2"></script><script defer src="./films.js?rev=poster2"></script><script defer src="./palette.js?rev=poster2"></script>
+  <script defer src="./catalog.js?rev=poster2"></script><script defer src="./records.js?rev=poster2"></script><script defer src="./app.js?rev=poster2"></script>
 </head>
 <body>
 <header class="mast"><div class="shell mast-inner">
@@ -52,7 +52,7 @@
   <label class="search"><span aria-hidden="true">⌕</span><input id="search" type="search" placeholder="搜索电影片名" aria-label="搜索匹配电影片名"></label>
   <div id="history-list"></div>
 </dialog>
-<footer><div class="shell footer-inner"><div><h2>关于项目</h2><p>本片库收录历届奥斯卡最佳影片。选一张照片，用它的五种主色寻找配色相近的电影；点开海报，可以对照横版原图和五个 HEX 色值。</p>
+<footer><div class="shell footer-inner"><div><h2>关于项目</h2><p>本片库收录历届奥斯卡最佳影片。选一张照片，用它的五种主色寻找配色相近的电影；点开海报，可以对照海报原图和五个 HEX 色值。</p>
 <p>这是个人非商业课程作业。照片在浏览器内取色，匹配记录和照片缩略图也保存在这里；清除站点数据会移除记录。</p></div>
 <div class="credits"><div id="film-sources" hidden></div><a href="https://www.themoviedb.org" target="_blank" rel="noreferrer">影片资料与海报 · TMDB ↗</a>
 <img src="./posters/tmdb.svg" alt="TMDB" width="72"><small>This product uses the TMDB API but is not endorsed or certified by TMDB.</small></div></div></footer>

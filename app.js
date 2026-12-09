@@ -22,6 +22,7 @@ let importing = false;
 let galleryYear = 'all';
 
 function swatches(palette, withLabels = false) {
+  if (!palette?.length) return '<span class="missing-colors">无法恢复原海报色卡</span>';
   const chips = palette.map(color => {
     const hex = /^#[a-f\d]{6}$/i.test(color.hex) ? color.hex.toUpperCase() : '#EEEEEE';
     const pct = Math.round(color.weight * 100) + '%';
@@ -33,29 +34,61 @@ function swatches(palette, withLabels = false) {
 }
 
 function poster(movie, lazy = false) {
-  // Older match snapshots stored a movie ID and colors but no image.
-  const bundled = films.find(film => film.id === movie.id || film.originalTitle === movie.originalTitle);
-  const src = movie.poster || bundled?.poster;
-  if (!src) return '<span>该历史记录缺少海报</span>';
-  return '<img class="poster-image" '+(lazy ? 'loading="lazy" ' : '')+'alt="'+escapeText(movie.title)+' 海报" src="'+escapeText(src)+'">';
+  return '<img class="poster-image" '+(lazy ? 'loading="lazy" ' : '')+'alt="'+escapeText(movie.title)+' 海报" data-version="'+escapeText(movie.version)+'" data-src="'+escapeText(movie.poster)+'">';
 }
 
-function posterLink(movie, className, lazy = false) {
-  const film = films.find(f => String(f.id) === String(movie.id))
-    || films.find(f => f.originalTitle === movie.originalTitle && f.year === movie.year);
-  const href = '#film/' + encodeURIComponent(film?.id ?? movie.id ?? 'unknown');
+const cardObserver = new IntersectionObserver(entries=>{
+  for (const entry of entries) {
+    if (!entry.isIntersecting) continue;
+    cardObserver.unobserve(entry.target);
+    loadCard(entry.target);
+  }
+},{rootMargin:'300px'});
+
+async function loadCard(placeholder) {
+  const link = placeholder.parentElement;
+  if (!link) return;
+  try {
+    const img = await preparedImage({version:placeholder.dataset.version,poster:placeholder.dataset.src});
+    img.alt = placeholder.alt;
+    img.className = 'poster-image';
+    placeholder.replaceWith(img);
+    link.dataset.ready = 'true';
+  } catch {
+    if (!link.isConnected) return;
+    link.textContent = '海报加载失败，点击重试';
+    link.onclick = event=>{
+      event.preventDefault();
+      event.stopPropagation();
+      link.onclick = null;
+      link.replaceChildren(placeholder);
+      loadCard(placeholder);
+    };
+  }
+}
+function prepareCards(container) {
+  for (const img of container.querySelectorAll('img[data-src]')) {
+    cardObserver.observe(img);
+  }
+}
+
+
+function filmHash(movie, recordId) {
+  return '#film/'+encodeURIComponent(movie.id)+'/'+encodeURIComponent(movie.version)
+    +(recordId ? '?record='+encodeURIComponent(recordId) : '');
+}
+
+function posterLink(movie, className, lazy = false, recordId) {
+  if (movie.unavailable || !movie.poster) return '<span class="'+className+'">无法恢复原海报</span>';
+  const href = filmHash(movie,recordId);
   return '<a class="'+className+'" href="'+href+'" data-film aria-label="查看《'+escapeText(movie.title)+'》海报详情">'+poster(movie, lazy)+'</a>';
 }
 
-function filmCard(movie) {
-  return '<article class="film">'+posterLink(movie, 'poster', true)+'<div class="film-title"><h4>'+escapeText(movie.title)+'</h4><time>'+movie.year+'</time></div>'+swatches(posterPalette(movie))+'</article>';
+function filmCard(movie,recordId) {
+  return '<article class="film">'+posterLink(movie, 'poster', true,recordId)+'<div class="film-title"><h4>'+escapeText(movie.title)+'</h4><time>'+movie.year+'</time></div>'+swatches(movie.palette)+'</article>';
 }
 
-function posterPalette(movie) {
-  return filmDetails[movie.id]?.landscape?.palette || movie.palette;
-}
-
-function groupedGrid(list) {
+function groupedGrid(list,recordId) {
   const groups = new Map();
   for (const movie of list) {
     const decade = decadeOf(movie.year);
@@ -64,7 +97,7 @@ function groupedGrid(list) {
   }
   return [...groups.keys()].sort((a,b) => a-b).map(start => {
     const group = groups.get(start);
-    return '<section class="decade"><div class="decade-head"><h3>'+decadeLabel(start)+'</h3><span>'+group.length+' 部</span></div><div class="film-grid">'+group.map(filmCard).join('')+'</div></section>';
+    return '<section class="decade"><div class="decade-head"><h3>'+decadeLabel(start)+'</h3><span>'+group.length+' 部</span></div><div class="film-grid">'+group.map(m=>filmCard(m,recordId)).join('')+'</div></section>';
   }).join('');
 }
 
@@ -74,6 +107,7 @@ function drawLibrary() {
   $('#library-note').textContent = catalog.message + (catalog.movies.length ? ' · 共 '+catalog.movies.length+' 部' : '');
   $('#library').innerHTML = groupedGrid([...list].sort((a,b) => a.year-b.year || a.id-b.id))
     || '<p class="empty">'+(catalog.movies.length ? '这个年代暂未收录影片，可以切换到其他年代。' : '正在准备电影海报…')+'</p>';
+  prepareCards($('#library'));
   if (focusedFilm) $('#library a[href="'+CSS.escape(focusedFilm)+'"]')?.focus({preventScroll:true});
 }
 
@@ -118,7 +152,7 @@ async function importPhoto(file) {
   let error = '';
   try {
     const photo = await readImage(file, image => {
-      const palette = medianCut(samplePixels(image));
+      const palette = dominantColors(samplePixels(image));
       if (!palette.length) throw new Error('blank');
       return {photo: thumbnail(image, 600), palette};
     });
@@ -132,13 +166,19 @@ async function importPhoto(file) {
 
 function drawResult(record) {
   const movie = record.winner;
-  $('#result-summary').innerHTML = '<div class="hero-poster">'+posterLink(movie, 'poster')+swatches(posterPalette(movie))+'</div>'
+  $('#result-summary').innerHTML = '<div class="hero-poster">'+posterLink(movie, 'poster',false,record.id)+swatches(movie.palette)+'</div>'
     + '<div class="result-body"><p class="result-label">'+(record.demo ? '演示匹配结果' : '匹配结果')+'</p><h1 tabindex="-1" id="result-name">'+escapeText(movie.title)+'</h1>'
     + '<p class="result-meta">'+movie.year+' <span>·</span> <a target="_blank" rel="noreferrer" href="'+escapeText(movie.awardUrl || 'https://www.oscars.org/oscars/ceremonies/'+movie.ceremony)+'">'+escapeText(movie.award)+' ↗</a></p>'
     + '<div class="comparison"><div><h3>你的照片</h3><img class="result-photo" src="'+escapeText(record.photo)+'" alt="当时用于匹配的照片缩略图"></div>'
     + '<div class="compare-col"><div><h3>照片五色</h3>'+swatches(record.palette)+'</div><div><h3>匹配时的海报五色</h3>'+swatches(movie.palette)+'</div></div></div>'
     + '<button id="rematch" class="secondary" aria-controls="rematch-slot" aria-expanded="false">重新匹配</button></div>';
-  $('#recommendations').innerHTML = groupedGrid(record.recommendations) || '<p class="empty">当前片库暂无其他可推荐的海报。</p>';
+  $('#recommendations').innerHTML = groupedGrid(record.recommendations,record.id) || '<p class="empty">当前片库暂无其他可推荐的海报。</p>';
+  if (record.unavailableTitles?.length) {
+    const note = document.createElement('p');
+    note.textContent = '无法恢复原海报或色卡：'+record.unavailableTitles.join('、');
+    $('#recommendations').append(note);
+  }
+  prepareCards($('#result-view'));
   $('#rematch').onclick = () => {
     if (mode === 'rematch') { cancelRematch(); return; }
     placeLab('rematch');
@@ -154,7 +194,18 @@ function cancelRematch() {
 }
 
 function drawFilm() {
-  const movie = films.find(f => '#film/'+f.id === location.hash);
+  const [path,query] = location.hash.split('?');
+  const [,id,version] = path.split('/');
+  const recordId = new URLSearchParams(query).get('record');
+  const record = records.find(r=>r.id===recordId);
+  const snapshots = record ? [record.winner,...record.recommendations] : [];
+  const movie = films.find(f=>String(f.id)===id) || snapshots.find(f=>String(f.id)===id);
+  const versions = new Map();
+  if (movie) {
+    for (const asset of bundledVersions.get(movie.id) || []) versions.set(asset.version,asset);
+    for (const asset of remoteVersions.values()) if (asset.id===movie.id) versions.set(asset.version,asset);
+    for (const asset of snapshots) if (asset.id===movie.id && asset.poster) versions.set(asset.version,asset);
+  }
   const back = $('#film-back');
   back.href = history.state?.fromHash || '#home';
   back.textContent = '← 返回'+(history.state?.fromLabel || '电影库');
@@ -167,27 +218,74 @@ function drawFilm() {
   sources.replaceChildren();
   if (movie) {
     const links = [{label:'片目与海报 · TMDB', url:'https://www.themoviedb.org/movie/'+movie.id},
-      ...(data.sources || []), ...(data.landscape?.source ? [data.landscape.source] : [])];
+      ...(data.sources || [])];
     sources.innerHTML = '<h2>资料来源</h2>'+links.map(s=>'<a target="_blank" rel="noreferrer" href="'+escapeText(s.url)+'">'+escapeText(s.label)+' ↗</a>').join('');
   }
   const heading = '<h1 id="film-name" tabindex="-1">'+escapeText(title)+'</h1>';
   if (!movie) { content.innerHTML = heading; return; }
-  const asset = data.landscape || movie;
-  const colors = asset.palette;
-  const hasColors = colors?.length === 5 && colors.every(c=>/^#[0-9A-F]{6}$/i.test(c.hex));
-  const band = hasColors ? colors.map(c=>'<div><i style="background:'+c.hex+'"></i><code>'+c.hex.toUpperCase()+'</code></div>').join('') : '暂无海报色卡';
   const date = data.releaseDate?.split('-');
   const release = date ? date[0]+'年'+Number(date[1])+'月'+Number(date[2])+'日' : movie.year+'年';
   const scores = Object.entries({douban:'豆瓣',imdb:'IMDb',tmdb:'TMDB'}).map(([key,name])=>
     '<div><dt>'+name+'</dt><dd>'+escapeText(data.ratings?.[key] || '暂无评分')+'</dd></div>').join('');
-  content.innerHTML = '<div class="film-frame"><span hidden>电影海报</span><img alt="'+escapeText(title)+' 海报"></div>'
-    + '<div class="film-colors" aria-label="海报五色色卡">'+band+'</div>'
+  content.innerHTML = '<div class="film-frame"><div class="film-image"></div><button type="button" class="poster-next" aria-label="查看下一张海报" hidden>›</button></div>'
+    + '<div class="film-colors" aria-label="海报五色色卡"></div><div class="poster-status" role="status"></div>'
     + '<div class="film-info">'+heading+'<p>'+escapeText(movie.originalTitle)+'</p><p>上映时间　'+escapeText(release)+(data.releaseRegion?'（'+escapeText(data.releaseRegion)+'）':'')+'</p></div>'
     + '<section class="film-copy"><h2>平台评分</h2><dl>'+scores+'</dl></section>'
     + '<section class="film-copy"><h2>剧情简介</h2><p>'+escapeText(data.synopsis || '暂无剧情简介')+'</p></section>';
-  const img = content.querySelector('img');
-  img.onerror = () => { img.hidden = true; img.previousElementSibling.hidden = false; };
-  img.src = data.landscape ? asset.src : movie.poster;
+  const slot = content.querySelector('.film-image');
+  const next = content.querySelector('.poster-next');
+  const status = content.querySelector('.poster-status');
+  const band = content.querySelector('.film-colors');
+  const order = [...versions.keys()];
+  let shown;
+  async function show(key) {
+    const hash = location.hash;
+    const asset = versions.get(key);
+    if (!asset || (recordId && !record)) {
+      status.textContent = '无法恢复原海报或色卡';
+      return;
+    }
+    const current = ()=>slot.isConnected && location.hash===hash;
+    next.disabled = true;
+    status.textContent = '正在加载海报…';
+    try {
+      const image = await preparedImage(asset);
+      image.alt = title+' 海报';
+      if (!current()) return;
+      slot.replaceChildren(image);
+      band.replaceChildren(...asset.palette.map(color=>{
+        const chip = document.createElement('div');
+        chip.innerHTML = '<i></i><code></code>';
+        chip.firstChild.style.background = color.hex;
+        chip.lastChild.textContent = color.hex;
+        chip.title = color.hex+' · '+Math.round(color.weight*100)+'%';
+        return chip;
+      }));
+      shown = key;
+      history.replaceState(history.state,'',filmHash({id:movie.id,version:key},recordId));
+      status.replaceChildren();
+      const source = sources.querySelector('.poster-source') || document.createElement('a');
+      source.className = 'poster-source';
+      if (/^https:\/\//.test(asset.source)) {
+        source.href = asset.source;
+        source.textContent = '当前海报来源 ↗';
+        source.target = '_blank';
+        source.rel = 'noreferrer';
+        sources.append(source);
+      } else source.remove();
+      next.hidden = order.length<2;
+    } catch {
+      if (!current()) return;
+      status.textContent = '海报加载失败。';
+      const retry = document.createElement('button');
+      retry.textContent = '重试';
+      retry.onclick = ()=>show(key);
+      status.append(retry);
+    } finally { next.disabled = false; }
+  }
+  next.onclick = ()=>show(order[(order.indexOf(shown)+1)%order.length]);
+  show(version || order[0]);
+
 }
 
 function restoreOrigin(saved) {
@@ -279,8 +377,16 @@ async function commitMatch() {
   updateForm();
   const [winner] = closestFilms(draft.palette, catalog.movies);
   const recommendations = closestFilms(winner.palette, catalog.movies.filter(movie => movie.id !== winner.id)).slice(0,5);
-  const record = {id: crypto.randomUUID ? crypto.randomUUID() : Date.now()+'-'+Math.random().toString(36).slice(2), created: Date.now(), ...draft, winner, recommendations, demo: false};
+  const input = draft;
   const task = generation;
+  let snapshots;
+  try { snapshots = await Promise.all([winner,...recommendations].map(snapshot)); }
+  catch {
+    busy = false;
+    updateForm('海报加载失败，请重试匹配。');
+    return;
+  }
+  const record = {id: crypto.randomUUID ? crypto.randomUUID() : Date.now()+'-'+Math.random().toString(36).slice(2), created: Date.now(), ...input, distance:paletteDistance(input.palette,winner.palette), winner:snapshots[0], recommendations:snapshots.slice(1), posterSchema:2, demo: false};
   let saved = true;
   try { await recordStore.put(record); } catch { saved = false; }
   records.unshift(record);
@@ -299,9 +405,10 @@ function drawHistory() {
     const day = dateLabel.format(record.created);
     if (previous !== day) rows.push('<h3 class="history-date">'+day+'</h3>');
     previous = day;
-    rows.push('<div class="history-row" data-row="'+escapeText(record.id)+'">'+posterLink(record.winner,'history-thumb')+'<div class="entry"><b>'+escapeText(record.winner.title)+'</b><small>'+record.winner.year+' · 匹配于 '+timeLabel.format(record.created)+'</small>'+swatches(record.palette)+'<button type="button" data-record="'+escapeText(record.id)+'">查看这次匹配 →</button></div></div>');
+    rows.push('<div class="history-row" data-row="'+escapeText(record.id)+'">'+posterLink(record.winner,'history-thumb',false,record.id)+'<div class="entry"><b>'+escapeText(record.winner.title)+'</b><small>'+record.winner.year+' · 匹配于 '+timeLabel.format(record.created)+'</small>'+swatches(record.winner.palette)+'<button type="button" data-record="'+escapeText(record.id)+'">查看这次匹配 →</button></div></div>');
   }
   $('#history-list').innerHTML = rows.join('') || '<p class="empty">'+(query ? '没有找到这部电影，试试其他片名关键词。' : '完成一次匹配，记录就会出现在这里。')+'</p>';
+  prepareCards($('#history-list'));
 }
 
 $('#pick').onclick = () => $('#file').click();
@@ -341,11 +448,17 @@ $('#decade').onchange = event => { galleryYear=event.target.value; drawLibrary()
 
 async function start() {
   drawLibrary();
-  try { records = await recordStore.all(); } catch { /* Session-only history remains available. */ }
+  const defaults = await loadCatalogCache();
+  try {
+    const saved = await recordStore.all();
+    const legacyCache = saved.some(r=>r.posterSchema!==2 || r.unavailableTitles?.length)
+      ? await recordStore.legacyCache().catch(()=>[]) : [];
+    for (const record of saved) records.push(await repairRecord(record,legacyCache || []));
+  } catch { /* Session-only history remains available. */ }
   drawRoute(false);
   history.scrollRestoration = 'manual';
   window.addEventListener('popstate', () => drawRoute());
-  await prepareCatalog(next => {
+  await prepareCatalog(defaults,next => {
     catalog = next;
     drawLibrary();
     updateForm();

@@ -28,6 +28,7 @@ async function dbOperation(store, mode, action) {
 const recordStore = {
   all: () => dbOperation('matches', 'readonly', store => store.getAll()),
   put: record => dbOperation('matches', 'readwrite', store => store.put(record)),
-  cached: () => dbOperation('catalog', 'readonly', store => store.get('posters')),
-  cache: films => dbOperation('catalog', 'readwrite', store => store.put(films, 'posters')),
+  legacyCache: () => dbOperation('catalog', 'readonly', store => store.get('posters')),
+  cached: () => dbOperation('catalog', 'readonly', store => store.get('poster-cache-v2')),
+  cache: films => dbOperation('catalog', 'readwrite', store => store.put(films, 'poster-cache-v2')),
 };

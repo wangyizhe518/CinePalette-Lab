@@ -4,16 +4,10 @@ const path = require('node:path');
 const { createInterface } = require('node:readline/promises');
 const { Writable } = require('node:stream');
 const { randomUUID } = require('node:crypto');
-const { medianCut } = require('../palette.js');
+const { imageLibrary, measurePoster } = require('./poster-colors.cjs');
 
 const root = path.resolve(__dirname, '..');
 const dataFile = path.join(root, 'film-data.js');
-
-function imageLibrary() {
-  try { return require('sharp'); } catch {}
-  try { return require(path.resolve(path.dirname(process.execPath), '../node_modules/sharp')); } catch {}
-  throw new Error('添加影片需要图像处理工具。在项目目录运行 npm install 后重试。');
-}
 
 function readToken() {
   if (process.env.TMDB_READ_ACCESS_TOKEN) return process.env.TMDB_READ_ACCESS_TOKEN;
@@ -34,12 +28,7 @@ async function imageAndColors(blob) {
   const info = await input.metadata();
   if (!info.width || info.height <= info.width) throw new Error('未获得有效的竖版海报。');
   const jpeg = await input.rotate().jpeg({ quality: 92 }).toBuffer();
-  const { data, info: sample } = await sharp(jpeg).resize(90, 90, { fit: 'inside' })
-    .removeAlpha().toColourspace('srgb').raw().toBuffer({ resolveWithObject: true });
-  const pixels = [];
-  for (let i = 0; i < data.length; i += sample.channels) pixels.push([data[i], data[i+1], data[i+2]]);
-  const colors = medianCut(pixels).map(({ hex, weight }) => [hex, +weight.toFixed(8)]);
-  return { jpeg, colors };
+  return { jpeg, ...await measurePoster(jpeg) };
 }
 
 function save(row, jpeg) {
@@ -102,8 +91,8 @@ async function main() {
     if ((await rl.question('确认添加？输入 Y 后回车：')).trim().toLowerCase() !== 'y') return;
     const img = await fetch('https://image.tmdb.org/t/p/w500' + movie.poster_path, {signal:AbortSignal.timeout(25000)});
     if (!img.ok) throw new Error('下载海报失败，状态码 ' + img.status);
-    const { jpeg, colors } = await imageAndColors(Buffer.from(await img.arrayBuffer()));
-    save({id, title, originalTitle:movie.original_title, year, award, awardUrl:url.href, posterPath:movie.poster_path, colors}, jpeg);
+    const { jpeg, colors, fingerprint } = await imageAndColors(Buffer.from(await img.arrayBuffer()));
+    save({id, title, originalTitle:movie.original_title, year, award, awardUrl:url.href, posterPath:movie.poster_path, colors, fingerprint}, jpeg);
     console.log('已保存影片、真实海报及五色。刷新网页即可看到。');
   } finally { rl.close(); }
 }

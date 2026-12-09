@@ -119,7 +119,7 @@ function serveStatic(url, response) {
   try { pathname = decodeURIComponent(url.pathname); }
   catch { response.writeHead(400); response.end(); return; }
   if (pathname === '/') pathname = '/index.html';
-  if (!publicFiles.has(pathname) && !/^\/posters\/(?:landscape\/)?[1-9][0-9]*\.jpg$/.test(pathname)) { response.writeHead(404); response.end(); return; }
+  if (!publicFiles.has(pathname) && !/^\/posters\/(?:landscape\/)?[1-9][0-9]*(?:-[a-z0-9-]+)?\.jpg$/.test(pathname)) { response.writeHead(404); response.end(); return; }
   const target = path.resolve(ROOT, `.${pathname}`);
   if (!target.startsWith(`${ROOT}${path.sep}`) || !fs.existsSync(target) || !fs.statSync(target).isFile()) {
     response.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });

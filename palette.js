@@ -7,62 +7,71 @@ function toHex([r, g, b]) {
   return `#${[r, g, b].map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('').toUpperCase()}`;
 }
 
-function samplePixels(source) {
-  const width = source.naturalWidth || source.videoWidth || source.width;
-  const height = source.naturalHeight || source.videoHeight || source.height;
-  if (!width || !height) return [];
-  const scale = Math.min(1, 90 / Math.max(width, height));
+// Stratified sampling on the decoded image excludes layout pixels. Alpha is visible area.
+function sampleRGBA(data, width, height) {
+  const scale = Math.min(1, 128 / Math.max(width, height));
+  const cols = Math.max(1, Math.round(width * scale));
+  const rows = Math.max(1, Math.round(height * scale));
+  const samples = [];
+  for (let y = 0; y < rows; y++) {
+    const py = Math.floor((y + 0.5) * height / rows);
+    for (let x = 0; x < cols; x++) {
+      const px = Math.floor((x + 0.5) * width / cols);
+      const i = (py * width + px) * 4;
+      if (data[i+3]) samples.push([data[i], data[i+1], data[i+2], data[i+3] / 255]);
+    }
+  }
+  return samples;
+}
+
+function samplePixels(image) {
   const canvas = document.createElement('canvas');
-  canvas.width = Math.max(1, Math.round(width * scale));
-  canvas.height = Math.max(1, Math.round(height * scale));
-  const context = canvas.getContext('2d', { willReadFrequently: true });
-  context.drawImage(source, 0, 0, canvas.width, canvas.height);
-  const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
-  const colors = [];
-  for (let i = 0; i < pixels.length; i += 4) {
-    if (pixels[i + 3] < 180) continue;
-    colors.push([pixels[i], pixels[i + 1], pixels[i + 2]]);
-  }
-  return colors;
+  canvas.width = image.naturalWidth;
+  canvas.height = image.naturalHeight;
+  const ctx = canvas.getContext('2d', {willReadFrequently:true});
+  ctx.drawImage(image, 0, 0);
+  return sampleRGBA(ctx.getImageData(0, 0, canvas.width, canvas.height).data, canvas.width, canvas.height);
 }
 
-function colorRange(box) {
-  const mins = [255, 255, 255];
-  const maxs = [0, 0, 0];
-  for (const color of box) for (let channel = 0; channel < 3; channel++) {
-    mins[channel] = Math.min(mins[channel], color[channel]);
-    maxs[channel] = Math.max(maxs[channel], color[channel]);
+function dominantColors(samples) {
+  const bins = new Map();
+  for (const [r,g,b,area] of samples) {
+    const key = (r >> 4) * 256 + (g >> 4) * 16 + (b >> 4);
+    const bin = bins.get(key) || {sum:[0,0,0], area:0};
+    bin.sum[0] += r*area; bin.sum[1] += g*area; bin.sum[2] += b*area;
+    bin.area += area;
+    bins.set(key,bin);
   }
-  return maxs.map((value, i) => value - mins[i]);
-}
-
-function medianCut(pixels, count = 5) {
-  if (!pixels.length) return [];
-  const boxes = [pixels];
-  while (boxes.length < count) {
-    let bestIndex = -1;
-    let bestRange = -1;
-    let splitChannel = 0;
-    boxes.forEach((box, index) => {
-      if (box.length < 2) return;
-      const ranges = colorRange(box);
-      const channel = ranges.indexOf(Math.max(...ranges));
-      const score = ranges[channel] * Math.log2(box.length + 1);
-      if (score > bestRange) { bestRange = score; bestIndex = index; splitChannel = channel; }
-    });
-    if (bestIndex < 0) break;
-    const box = boxes.splice(bestIndex, 1)[0].sort((a, b) => a[splitChannel] - b[splitChannel]);
-    const middle = Math.floor(box.length / 2);
-    boxes.push(box.slice(0, middle), box.slice(middle));
+  const points = [...bins.values()].sort((a,b)=>b.area-a.area);
+  if (!points.length) return [];
+  for (const p of points) p.lab = rgbToLab(p.sum.map(v=>v/p.area));
+  const dist = (a,b) => (a[0]-b[0])**2 + (a[1]-b[1])**2 + (a[2]-b[2])**2;
+  let centers = [points[0].lab];
+  while (centers.length < Math.min(5, points.length)) {
+    let best, score = -1;
+    for (const p of points) {
+      const loss = p.area * Math.min(...centers.map(c=>dist(p.lab,c)));
+      if (loss > score) { best = p; score = loss; }
+    }
+    centers.push(best.lab);
   }
-  const total = pixels.length;
-  const palette = boxes.map((box) => {
-    const sum = box.reduce((acc, color) => acc.map((value, i) => value + color[i]), [0, 0, 0]);
-    const rgb = sum.map((value) => Math.round(value / box.length));
-    return { hex: toHex(rgb), rgb, weight: box.length / total };
-  }).sort((a, b) => b.weight - a.weight).slice(0, count);
-  // Keep the five-slot layout even for an image smaller than five visible pixels.
-  while (palette.length < count) palette.push({ ...palette[0], weight: 0 });
+  let groups;
+  for (let pass=0; pass<16; pass++) {
+    groups = centers.map(()=>({area:0, sum:[0,0,0], lab:[0,0,0]}));
+    for (const p of points) {
+      const costs = centers.map(c=>dist(p.lab,c));
+      const group = groups[costs.indexOf(Math.min(...costs))];
+      group.area += p.area;
+      for (let i=0;i<3;i++) { group.sum[i]+=p.sum[i]; group.lab[i]+=p.lab[i]*p.area; }
+    }
+    const next = groups.map((g,i)=>g.area ? g.lab.map(v=>v/g.area) : centers[i]);
+    if (centers.every((c,i)=>dist(c,next[i])<0.000001)) break;
+    centers = next;
+  }
+  const total = groups.reduce((n,g)=>n+g.area,0);
+  const palette = groups.filter(g=>g.area).map(g=>({hex:toHex(g.sum.map(v=>v/g.area)),weight:g.area/total}))
+    .sort((a,b)=>b.weight-a.weight || a.hex.localeCompare(b.hex));
+  while (palette.length<5) palette.push({...palette[0],weight:0});
   return palette;
 }
 
@@ -98,5 +107,5 @@ function paletteDistance(first, second) {
   }
   return flowTotal ? distance / flowTotal : 100;
 }
-if (typeof module !== 'undefined') module.exports = { medianCut };
+if (typeof module !== 'undefined') module.exports = { sampleRGBA, dominantColors };
 

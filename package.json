@@ -5,6 +5,7 @@
   "description": "同色银幕·电影色卡实验室课程项目原型",
   "scripts": {
     "start": "node server.js",
+    "verify:posters": "node tools/verify-posters.cjs",
     "add-film": "node tools/add-film.cjs"
   },
   "devDependencies": { "sharp": "0.35.5" }

@@ -27,11 +27,13 @@ npm start
 
 换电脑后，如果工具提示缺少图像处理组件，可以安装 Node.js 20.9 或更新版本，在项目目录执行一次 `npm install`，之后继续双击添加工具。要在 GitHub 上更新片库，一并提交更新后的 `film-data.js` 和新海报 `posters/影片编号.jpg`。
 
+运行 `npm run verify:posters` 可从每张本地海报重新取色并核对文件指纹、色值和面积占比。五色按可见面积降序排列，占比相同时按 HEX 排列。
+
 ## 接入 TMDB
 
 1. 在 TMDB 账户设置中申请 API Read Access Token。
 2. 复制 `.env.example` 为 `.env`，填写 `TMDB_READ_ACCESS_TOKEN`。
-3. 重启服务并刷新网页。服务端获取精选片目的 TMDB 中文资料，浏览器通过图片代理读取海报、提取五色并缓存缩略图。首页立即显示本地片库；远端有新版海报时在后台更新。
+3. 重启服务并刷新网页。服务端获取精选片目的 TMDB 中文资料，浏览器通过图片代理读取海报，按下载文件的 SHA-256 保存原图和五色。首页立即显示本地片库；远端有新版海报时在后台更新。
 
 不要把真实 token 提交到 Git 或放进浏览器端代码。`.env` 已加入 `.gitignore`。
 
@@ -51,7 +53,7 @@ TMDB API 免费使用仅适用于非商业用途，并需注明 TMDB 数据和�
 
 结果页展示一部与照片色卡最接近的电影，并列出最多五部与命中海报配色接近的其他影片。点击“重新匹配”可在原页导入新照片，取消会保留当前结果。
 
-点击电影库、匹配结果、同色推荐或记录中的海报，可进入影片详情。详情页使用本地横版宣传图及其五色 HEX 色卡，并展示片名、上映时间、平台评分与无剧透剧情简介。TMDB 评分是 2026 年 12 月 9 日收录的静态快照，保留一位小数；各平台独立展示，缺失时标明“暂无评分”。可直接分享详情地址，例如 [《泰坦尼克号》](https://wangyizhe518.github.io/CinePalette-Lab/#film/597)。
+点击电影库、匹配结果、同色推荐或记录中的海报，可进入影片详情。详情地址携带影片编号和海报文件指纹。详情页完整显示入口海报及其五色 HEX，有多个版本时可使用右箭头循环切换，并展示片名、上映时间、平台评分与无剧透剧情简介。TMDB 评分是 2026 年 12 月 9 日收录的静态快照，保留一位小数；各平台独立展示，缺失时标明“暂无评分”。可直接分享详情地址，例如 [《泰坦尼克号》](https://wangyizhe518.github.io/CinePalette-Lab/#film/597)。
 
 各页共用“我的匹配记录”侧栏。记录按本地日期分组，最近的排在前面，支持中文或原片名搜索。点击“查看这次匹配”可恢复当时的照片缩略图、两组色卡、获奖电影和推荐列表。记录保存在当前站点的浏览器 IndexedDB 中。
 
@@ -66,5 +68,5 @@ TMDB API 免费使用仅适用于非商业用途，并需注明 TMDB 数据和�
 ## 课程展示说明
 
 - 图片处理发生在浏览器本地，原图不会发送到服务端。
-- 海报来自 TMDB 图片服务器。每张海报的来源路径保存在 `film-data.js` 的 `posterPath` 字段，和 `https://image.tmdb.org/t/p/w500` 拼接即为该图的下载地址。本地图片保存在 `posters/`。初始片单也参考了[公开的 TMDB 数据索引](https://huggingface.co/datasets/ada-datadruids/full_tmdb_movies_dataset)。
+- 默认海报来自 TMDB 图片服务器。《月光男孩》另收录了 [IMP Awards 存档的先导海报](https://www.impawards.com/2016/moonlight.html)。每张海报的来源路径保存在 `film-data.js` 的 `posterPath` 字段，和 `https://image.tmdb.org/t/p/w500` 拼接即为该图的下载地址。本地图片保存在 `posters/`。初始片单也参考了[公开的 TMDB 数据索引](https://huggingface.co/datasets/ada-datadruids/full_tmdb_movies_dataset)。
 - 海报 API 更新失败时继续显示真实的本地海报和色卡。原有的演示匹配记录仍标注为演示结果。
