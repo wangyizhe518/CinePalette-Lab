@@ -41,8 +41,8 @@ a.poster {display:block}
   .film-page .footer-inner {grid-template-columns:1fr;gap:16px}
 }
 
-.film-image {height:100%;width:100%}
-.poster-next {position:absolute;right:12px;top:50%;transform:translateY(-50%);width:44px;height:44px;border-radius:50%;background:#151719d9;color:white;font:32px/1 sans-serif}
+.film-image {position:absolute;inset:0}
+.poster-next {position:absolute;right:12px;top:50%;transform:translateY(-50%);width:44px;height:44px;border-radius:50%;background:#fff;color:#202224;border:1px solid #0004;box-shadow:0 2px 8px #0004;font:32px/1 sans-serif}
 .poster-next:focus-visible {outline:3px solid white;outline-offset:3px}
 .poster-status {min-height:1.8em}
 .poster-status button {margin-left:.5em;text-decoration:underline}

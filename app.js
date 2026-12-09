@@ -238,7 +238,9 @@ function drawFilm() {
   const band = content.querySelector('.film-colors');
   const order = [...versions.keys()];
   let shown;
+  let loading = false;
   async function show(key) {
+    if (loading) return;
     const hash = location.hash;
     const asset = versions.get(key);
     if (!asset || (recordId && !record)) {
@@ -246,7 +248,8 @@ function drawFilm() {
       return;
     }
     const current = ()=>slot.isConnected && location.hash===hash;
-    next.disabled = true;
+    loading = true;
+    next.setAttribute('aria-disabled','true');
     status.textContent = '正在加载海报…';
     try {
       const image = await preparedImage(asset);
@@ -263,7 +266,7 @@ function drawFilm() {
       }));
       shown = key;
       history.replaceState(history.state,'',filmHash({id:movie.id,version:key},recordId));
-      status.replaceChildren();
+      status.textContent = order.length > 1 ? '海报 '+(order.indexOf(key)+1)+' / '+order.length : '';
       const source = sources.querySelector('.poster-source') || document.createElement('a');
       source.className = 'poster-source';
       if (/^https:\/\//.test(asset.source)) {
@@ -281,7 +284,10 @@ function drawFilm() {
       retry.textContent = '重试';
       retry.onclick = ()=>show(key);
       status.append(retry);
-    } finally { next.disabled = false; }
+    } finally {
+      loading = false;
+      next.removeAttribute('aria-disabled');
+    }
   }
   next.onclick = ()=>show(order[(order.indexOf(shown)+1)%order.length]);
   show(version || order[0]);
