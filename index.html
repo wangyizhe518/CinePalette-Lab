@@ -26,6 +26,10 @@
     <div class="section-head"><div><h2>同色电影推荐</h2><p>根据本次命中海报的五色，从其余获奖电影中选出。</p></div></div>
     <div id="recommendations"></div>
   </section>
+  <section id="film-view" hidden aria-labelledby="film-name">
+    <nav class="film-nav"><a id="film-back" href="#home">← 返回电影库</a></nav>
+    <div id="film-content"></div>
+  </section>
   <p class="notice" id="notice" role="status"></p>
 </main>
 <template id="lab-template"><section class="lab" aria-labelledby="lab-title">
@@ -49,6 +53,6 @@
 </dialog>
 <footer><div class="shell footer-inner"><div><h2>关于项目</h2><p>个人非商业课程作业，首批收录历届奥斯卡最佳影片。照片在浏览器内提取五色，按颜色差异及面积占比匹配海报。</p>
 <p>匹配记录与照片缩略图保存在当前浏览器，清除站点数据会移除记录。</p></div>
-<div class="credits"><a href="https://www.themoviedb.org" target="_blank" rel="noreferrer">影片资料与海报 · TMDB ↗</a>
+<div class="credits"><div id="film-sources" hidden></div><a href="https://www.themoviedb.org" target="_blank" rel="noreferrer">影片资料与海报 · TMDB ↗</a>
 <img src="./posters/tmdb.svg" alt="TMDB" width="72"><small>This product uses the TMDB API but is not endorsed or certified by TMDB.</small></div></div></footer>
 </body></html>
