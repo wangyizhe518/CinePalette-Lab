@@ -42,7 +42,8 @@ async function prepareCatalog(update) {
   for (const movie of stored || []) {
     if (library.has(movie.id) && movie.poster?.startsWith('data:image/') && movie.palette?.length === 5) {
       const bundled = library.get(movie.id);
-      library.set(movie.id, {...bundled, poster_path: movie.poster_path, poster: movie.poster, palette: movie.palette});
+      library.set(movie.id, {...bundled, poster_path: movie.poster_path, poster: movie.poster,
+        palette: filmDetails[movie.id]?.landscape?.palette || movie.palette});
     }
   }
   const publish = message => update({movies: [...library.values()], message});
@@ -67,7 +68,9 @@ async function prepareCatalog(update) {
         }
         // Replace a poster and its palette together, only after decoding succeeds.
         try {
-          library.set(movie.id, await getPoster(movie));
+          const refreshed = await getPoster(movie);
+          refreshed.palette = filmDetails[movie.id]?.landscape?.palette || refreshed.palette;
+          library.set(movie.id, refreshed);
           synced++;
         } catch { /* The existing real poster remains available. */ }
       }

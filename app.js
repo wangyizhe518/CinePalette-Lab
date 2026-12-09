@@ -48,7 +48,11 @@ function posterLink(movie, className, lazy = false) {
 }
 
 function filmCard(movie) {
-  return '<article class="film">'+posterLink(movie, 'poster', true)+'<div class="film-title"><h4>'+escapeText(movie.title)+'</h4><time>'+movie.year+'</time></div>'+swatches(movie.palette)+'</article>';
+  return '<article class="film">'+posterLink(movie, 'poster', true)+'<div class="film-title"><h4>'+escapeText(movie.title)+'</h4><time>'+movie.year+'</time></div>'+swatches(posterPalette(movie))+'</article>';
+}
+
+function posterPalette(movie) {
+  return filmDetails[movie.id]?.landscape?.palette || movie.palette;
 }
 
 function groupedGrid(list) {
@@ -128,11 +132,11 @@ async function importPhoto(file) {
 
 function drawResult(record) {
   const movie = record.winner;
-  $('#result-summary').innerHTML = '<div class="hero-poster">'+posterLink(movie, 'poster')+swatches(movie.palette)+'</div>'
+  $('#result-summary').innerHTML = '<div class="hero-poster">'+posterLink(movie, 'poster')+swatches(posterPalette(movie))+'</div>'
     + '<div class="result-body"><p class="result-label">'+(record.demo ? '演示匹配结果' : '匹配结果')+'</p><h1 tabindex="-1" id="result-name">'+escapeText(movie.title)+'</h1>'
     + '<p class="result-meta">'+movie.year+' <span>·</span> <a target="_blank" rel="noreferrer" href="'+escapeText(movie.awardUrl || 'https://www.oscars.org/oscars/ceremonies/'+movie.ceremony)+'">'+escapeText(movie.award)+' ↗</a></p>'
     + '<div class="comparison"><div><h3>你的照片</h3><img class="result-photo" src="'+escapeText(record.photo)+'" alt="当时用于匹配的照片缩略图"></div>'
-    + '<div class="compare-col"><div><h3>照片五色</h3>'+swatches(record.palette)+'</div><div><h3>海报五色</h3>'+swatches(movie.palette)+'</div></div></div>'
+    + '<div class="compare-col"><div><h3>照片五色</h3>'+swatches(record.palette)+'</div><div><h3>匹配时的海报五色</h3>'+swatches(movie.palette)+'</div></div></div>'
     + '<button id="rematch" class="secondary" aria-controls="rematch-slot" aria-expanded="false">重新匹配</button></div>';
   $('#recommendations').innerHTML = groupedGrid(record.recommendations) || '<p class="empty">当前片库暂无其他可推荐的海报。</p>';
   $('#rematch').onclick = () => {
