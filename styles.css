@@ -31,6 +31,7 @@ a.poster {display:block}
 .film-colors i {display:block;height:clamp(28px,4vw,54px)}
 .film-colors code {display:block;padding:8px 0;font-size:clamp(10px,1.2vw,14px)}
 .film-info {margin-top:36px}
+#library .poster-image {object-fit:cover}
 .film-info h1,#film-name {font-size:clamp(30px,4vw,52px)}
 .film-info p {margin-top:7px;color:#cccecf}
 .film-copy {margin-top:32px}

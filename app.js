@@ -78,14 +78,16 @@ function filmHash(movie, recordId) {
     +(recordId ? '?record='+encodeURIComponent(recordId) : '');
 }
 
-function posterLink(movie, className, lazy = false, recordId) {
+function posterLink(movie, className, lazy = false, recordId, artwork = movie) {
   if (movie.unavailable || !movie.poster) return '<span class="'+className+'">无法恢复原海报</span>';
   const href = filmHash(movie,recordId);
-  return '<a class="'+className+'" href="'+href+'" data-film aria-label="查看《'+escapeText(movie.title)+'》海报详情">'+poster(movie, lazy)+'</a>';
+  return '<a class="'+className+'" href="'+href+'" data-film aria-label="查看《'+escapeText(movie.title)+'》海报详情">'+poster(artwork, lazy)+'</a>';
 }
 
 function filmCard(movie,recordId) {
-  return '<article class="film">'+posterLink(movie, 'poster', true,recordId)+'<div class="film-title"><h4>'+escapeText(movie.title)+'</h4><time>'+movie.year+'</time></div>'+swatches(movie.palette)+'</article>';
+  const portrait = !recordId && bundledVersions.get(movie.id)?.[0];
+  const artwork = portrait ? {...portrait,title:movie.title} : movie;
+  return '<article class="film">'+posterLink(movie, 'poster', true,recordId,artwork)+'<div class="film-title"><h4>'+escapeText(movie.title)+'</h4><time>'+movie.year+'</time></div>'+swatches(artwork.palette)+'</article>';
 }
 
 function groupedGrid(list,recordId) {
