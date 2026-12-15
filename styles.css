@@ -21,7 +21,7 @@ a.poster {display:block}
 .film-page main.shell {width:100%;container-type:inline-size}
 .film-page #film-view {width:min(1200px,calc(100% - clamp(32px,8vw,120px)));margin-inline:auto}
 .film-frame,.film-colors {width:100cqw;margin-inline:calc((100% - 100cqw)/2)}
-.film-frame {aspect-ratio:12/7;background:#191b1c;position:relative}
+.film-frame {aspect-ratio:16/9;background:#191b1c;position:relative}
 .film-frame .film-image {position:absolute;inset:0}
 .film-frame img {display:block;width:100%;height:100%;object-fit:contain}
 .film-frame span {position:absolute;inset:0;display:grid;place-items:center;color:#c7c9ca;border:1px solid var(--line);

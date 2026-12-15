@@ -258,6 +258,13 @@ function drawFilm() {
   const wide = [...versions.values()].filter(asset=>asset.wide).map(asset=>asset.version);
   const order = wide.length ? [...wide] : [...versions.keys()];
   if (version && versions.has(version) && !order.includes(version)) order.unshift(version);
+  // The tallest horizontal edition sets the frame height for the whole gallery.
+  const frameRatio = Math.min(16/9,...wide.map(key=>{
+    const asset = versions.get(key);
+    return asset.width / asset.height;
+  }));
+  const frame = slot.parentElement;
+  frame.style.aspectRatio = frameRatio;
   let shown;
   let loading = false;
   async function show(key) {
@@ -276,7 +283,7 @@ function drawFilm() {
       const image = await preparedImage(asset);
       image.alt = title+' 海报';
       if (!current()) return;
-      slot.parentElement.style.aspectRatio = asset.wide ? image.naturalWidth+' / '+image.naturalHeight : '';
+      frame.style.aspectRatio = asset.wide ? frameRatio : '12 / 7';
       slot.replaceChildren(image);
       band.replaceChildren(...asset.palette.map(color=>{
         const chip = document.createElement('div');
