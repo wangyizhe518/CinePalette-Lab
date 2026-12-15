@@ -193,6 +193,26 @@ function cancelRematch() {
   $('#rematch').focus();
 }
 
+function ratingRows(movie) {
+  const platforms = [
+    ['douban','豆瓣','https://movie.douban.com/subject/'],
+    ['maoyan','猫眼','https://m.maoyan.com/asgard/movie/'],
+    ['imdb','IMDb','https://www.imdb.com/title/'],
+    ['tmdb','TMDB','https://www.themoviedb.org/movie/']
+  ];
+  return platforms.map(([key,name,base])=>{
+    const entry = filmRatings[movie.id]?.[key];
+    const score = Number.isFinite(entry?.score) ? entry.score.toFixed(1)+' / 10'
+      : entry?.score===null ? '平台暂无评分' : '评分待核实';
+    const label = '<b>'+name+'</b><span>'+score+(entry ? ' ↗' : '')+'</span>';
+    if (!entry) return '<li><div>'+label+'</div></li>';
+    const url = base+encodeURIComponent(entry.id)+(['imdb','douban'].includes(key) ? '/' : '');
+    const checked = entry.checked ? '<small>采集于 '+escapeText(entry.checked)+'</small>' : '';
+    return '<li><a href="'+url+'" target="_blank" rel="noopener noreferrer" aria-label="'
+      +escapeText('在'+name+'查看《'+movie.title+'》，'+score)+'">'+label+checked+'</a></li>';
+  }).join('');
+}
+
 function drawFilm() {
   const [path,query] = location.hash.split('?');
   const [,id,version] = path.split('/');
@@ -225,18 +245,19 @@ function drawFilm() {
   if (!movie) { content.innerHTML = heading; return; }
   const date = data.releaseDate?.split('-');
   const release = date ? date[0]+'年'+Number(date[1])+'月'+Number(date[2])+'日' : movie.year+'年';
-  const scores = Object.entries({douban:'豆瓣',imdb:'IMDb',tmdb:'TMDB'}).map(([key,name])=>
-    '<div><dt>'+name+'</dt><dd>'+escapeText(data.ratings?.[key] || '暂无评分')+'</dd></div>').join('');
+  const scores = ratingRows(movie);
   content.innerHTML = '<div class="film-frame"><div class="film-image"></div><button type="button" class="poster-next" aria-label="查看下一张海报" hidden>›</button></div>'
     + '<div class="film-colors" aria-label="海报五色色卡"></div><div class="poster-status" role="status"></div>'
     + '<div class="film-info">'+heading+'<p>'+escapeText(movie.originalTitle)+'</p><p>上映时间　'+escapeText(release)+(data.releaseRegion?'（'+escapeText(data.releaseRegion)+'）':'')+'</p></div>'
-    + '<section class="film-copy"><h2>平台评分</h2><dl>'+scores+'</dl></section>'
+    + '<section class="film-copy"><h2>平台评分</h2><ul class="rating-list">'+scores+'</ul></section>'
     + '<section class="film-copy"><h2>剧情简介</h2><p>'+escapeText(data.synopsis || '暂无剧情简介')+'</p></section>';
   const slot = content.querySelector('.film-image');
   const next = content.querySelector('.poster-next');
   const status = content.querySelector('.poster-status');
   const band = content.querySelector('.film-colors');
-  const order = [...versions.keys()];
+  const wide = [...versions.values()].filter(asset=>asset.wide).map(asset=>asset.version);
+  const order = wide.length ? [...wide] : [...versions.keys()];
+  if (version && versions.has(version) && !order.includes(version)) order.unshift(version);
   let shown;
   let loading = false;
   async function show(key) {
@@ -255,6 +276,7 @@ function drawFilm() {
       const image = await preparedImage(asset);
       image.alt = title+' 海报';
       if (!current()) return;
+      slot.parentElement.style.aspectRatio = asset.wide ? image.naturalWidth+' / '+image.naturalHeight : '';
       slot.replaceChildren(image);
       band.replaceChildren(...asset.palette.map(color=>{
         const chip = document.createElement('div');

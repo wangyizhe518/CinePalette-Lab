@@ -113,7 +113,7 @@ async function proxyPoster(url, response) {
   }
 }
 
-const publicFiles = new Set(['/index.html', '/styles.css', '/app.js', '/palette.js', '/catalog.js', '/film-data.js', '/films.js', '/records.js', '/posters/tmdb.svg']);
+const publicFiles = new Set(['/index.html', '/styles.css', '/app.js', '/rating-data.js', '/palette.js', '/catalog.js', '/film-data.js', '/films.js', '/records.js', '/posters/tmdb.svg']);
 function serveStatic(url, response) {
   let pathname;
   try { pathname = decodeURIComponent(url.pathname); }

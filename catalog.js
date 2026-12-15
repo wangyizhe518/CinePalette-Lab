@@ -58,7 +58,7 @@ async function loadCatalogCache() {
   return saved?.defaults || {};
 }
 async function prepareCatalog(defaults,update) {
-  const library = new Map(films.map(movie=>[movie.id,remoteVersions.get(movie.id+'/'+defaults[movie.id]) || movie]));
+  const library = new Map(films.map(movie=>[movie.id,movie.wide ? movie : remoteVersions.get(movie.id+'/'+defaults[movie.id]) || movie]));
   const publish = message=>update({movies:[...library.values()],message});
   publish('电影海报 · 本地片库');
   if (location.protocol==='file:' || location.hostname.endsWith('.github.io')) return;
@@ -71,7 +71,7 @@ async function prepareCatalog(defaults,update) {
       while (pending.length) {
         const movie = pending.shift();
         const bundled = films.find(f=>f.id===movie.id);
-        if (movie.poster_path===bundled.poster_path) {
+        if (bundled.wide || movie.poster_path===bundled.poster_path) {
           library.set(movie.id,{...bundled,title:movie.title});
           continue;
         }
@@ -140,7 +140,7 @@ async function repairMovie(movie,legacyCache) {
   const row = catalogRows.find(r=>String(r.id)===String(movie.id))
     || catalogRows.find(r=>r.originalTitle===movie.originalTitle && r.year===movie.year);
   if (row) movie = {...movie,id:row.id};
-  const bundled = films.find(f=>f.id===row?.id);
+  const bundled = bundledVersions.get(row?.id)?.[0];
   if (!movie.poster && movie.poster_path && movie.poster_path!==row?.posterPath) {
     const cached = legacyCache.find(m=>m.id===movie.id && m.poster_path===movie.poster_path);
     if (cached?.poster?.startsWith('data:image/')) movie = {...movie,poster:cached.poster};

@@ -3,7 +3,8 @@ const catalogRows = typeof module !== 'undefined' ? require('./film-data.js') : 
 function bundledPoster(file, source, resource) {
   return {
     version: resource.fingerprint, source, poster: './posters/'+file+'?v='+resource.fingerprint,
-    palette:resource.colors.map(([hex,weight])=>({hex,weight})), paletteVersion:2
+    palette:resource.colors.map(([hex,weight])=>({hex,weight})), paletteVersion:2,
+    ...(resource.wide ? {wide:true,width:resource.width,height:resource.height} : {})
   };
 }
 const bundledVersions = new Map();
@@ -19,7 +20,7 @@ const films = catalogRows.map(row => {
     award: row.award || `第${row.edition}届奥斯卡 · 最佳影片`,
     awardUrl: row.awardUrl || `https://www.oscars.org/oscars/ceremonies/${archiveYear}`,
     poster_path: row.posterPath,
-    ...versions[0],
+    ...(versions.find(asset=>asset.wide) || versions[0]),
   };
 });
 
