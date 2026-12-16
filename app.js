@@ -17,7 +17,8 @@ let activeRecord = null;
 let draft = null;
 let mode = 'home';
 let generation = 0;
-let busy = false;
+let busy = '';
+let renderedDraft;
 let importing = false;
 let galleryYear = 'all';
 
@@ -27,11 +28,50 @@ function swatches(palette, withLabels = false) {
     const hex = /^#[a-f\d]{6}$/i.test(color.hex) ? color.hex.toUpperCase() : '#EEEEEE';
     const pct = Math.round(color.weight * 100) + '%';
     return withLabels
-      ? '<button class="sample" data-hex="'+hex+'" title="复制 '+hex+'"><i style="background:'+hex+'"></i><b>'+hex+'</b><small>'+pct+'</small></button>'
+      ? '<button type="button" class="sample" data-hex="'+hex+'" aria-label="复制 '+hex+'，占比 '+pct+'"><i style="background:'+hex+'"></i><b>'+hex+'</b><small>'+pct+'</small></button>'
       : '<i title="'+hex+' · '+pct+'" style="background:'+hex+'"></i>';
   });
-  return '<div class="'+(withLabels ? 'samples' : 'strip')+'" aria-label="五色色卡">'+chips.join('')+'</div>';
+  return '<div class="'+(withLabels ? 'samples' : 'strip')+'" role="group" aria-label="五色色卡">'+chips.join('')+'</div>';
 }
+
+let copyRequest = 0;
+let copyTimer;
+function resetCopy() {
+  copyRequest++;
+  clearTimeout(copyTimer);
+  document.querySelector('.sample.copied')?.classList.remove('copied');
+  const feedback = document.querySelector('.feedback[data-original]');
+  if (feedback) {
+    feedback.textContent = feedback.dataset.original;
+    delete feedback.dataset.original;
+  }
+}
+
+document.addEventListener('click', async event => {
+  const button = event.target.closest('button[data-hex]');
+  if (!button) return;
+  resetCopy();
+  const request = copyRequest;
+  const feedback = button.closest('.analyzer, .comparison, #film-content').querySelector('.feedback');
+  const hex = button.dataset.hex;
+  feedback.dataset.original = feedback.textContent;
+  try {
+    await navigator.clipboard.writeText(hex);
+    if (request !== copyRequest || !button.isConnected) return;
+    button.classList.add('copied');
+    feedback.textContent = '已复制 ' + hex;
+    copyTimer = setTimeout(resetCopy, 1800);
+  } catch {
+    if (request !== copyRequest || !button.isConnected) return;
+    const value = document.createElement('code');
+    value.textContent = hex;
+    feedback.replaceChildren('请手动复制 ', value);
+    const range = document.createRange();
+    range.selectNodeContents(value);
+    window.getSelection().removeAllRanges();
+    window.getSelection().addRange(range);
+  }
+});
 
 function poster(movie, lazy = false) {
   return '<img class="poster-image" '+(lazy ? 'loading="lazy" ' : '')+'alt="'+escapeText(movie.title)+' 海报" data-version="'+escapeText(movie.version)+'" data-src="'+escapeText(movie.poster)+'">';
@@ -45,7 +85,7 @@ const cardObserver = new IntersectionObserver(entries=>{
   }
 },{rootMargin:'300px'});
 
-async function loadCard(placeholder) {
+async function loadCard(placeholder, record) {
   const link = placeholder.parentElement;
   if (!link) return;
   try {
@@ -54,15 +94,18 @@ async function loadCard(placeholder) {
     img.className = 'poster-image';
     placeholder.replaceWith(img);
     link.dataset.ready = 'true';
+    if (record) archiveRecommendation(record, placeholder.dataset.version);
   } catch {
     if (!link.isConnected) return;
-    link.textContent = '海报加载失败，点击重试';
+    link.textContent = '加载失败，点击重试';
+    link.setAttribute('aria-label', '重新加载' + placeholder.alt);
     link.onclick = event=>{
       event.preventDefault();
       event.stopPropagation();
       link.onclick = null;
+      link.setAttribute('aria-label', '查看' + placeholder.alt + '详情');
       link.replaceChildren(placeholder);
-      loadCard(placeholder);
+      loadCard(placeholder, record);
     };
   }
 }
@@ -90,47 +133,55 @@ function filmCard(movie,recordId) {
   return '<article class="film">'+posterLink(movie, 'poster', true,recordId,artwork)+'<div class="film-title"><h4>'+escapeText(movie.title)+'</h4><time>'+movie.year+'</time></div>'+swatches(artwork.palette)+'</article>';
 }
 
-function groupedGrid(list,recordId) {
+function groupedGrid(list) {
   const groups = new Map();
   for (const movie of list) {
     const decade = decadeOf(movie.year);
     if (!groups.has(decade)) groups.set(decade, []);
     groups.get(decade).push(movie);
   }
-  return [...groups.keys()].sort((a,b) => a-b).map(start => {
+  return [...groups.keys()].sort((a,b) => b-a).map(start => {
     const group = groups.get(start);
-    return '<section class="decade"><div class="decade-head"><h3>'+decadeLabel(start)+'</h3><span>'+group.length+' 部</span></div><div class="film-grid">'+group.map(m=>filmCard(m,recordId)).join('')+'</div></section>';
+    return '<section class="decade"><div class="decade-head"><h3>'+decadeLabel(start)+'</h3><span>'+group.length+' 部</span></div><div class="film-grid">'+group.map(movie => filmCard(movie)).join('')+'</div></section>';
   }).join('');
 }
 
 function drawLibrary() {
   const focusedFilm = document.activeElement.closest('#library a[data-film]')?.hash;
   const list = catalog.movies.filter(movie => galleryYear === 'all' || decadeOf(movie.year) === Number(galleryYear));
-  $('#library-note').textContent = catalog.message + (catalog.movies.length ? ' · 共 '+catalog.movies.length+' 部' : '');
-  $('#library').innerHTML = groupedGrid([...list].sort((a,b) => a.year-b.year || a.id-b.id))
+  $('#library-note').textContent = '奥斯卡最佳影片 · '+list.length+' 部';
+  $('#library').innerHTML = groupedGrid([...list].sort((a,b) => b.year-a.year || b.id-a.id))
     || '<p class="empty">'+(catalog.movies.length ? '这个年代暂未收录影片，可以切换到其他年代。' : '正在准备电影海报…')+'</p>';
   prepareCards($('#library'));
   if (focusedFilm) $('#library a[href="'+CSS.escape(focusedFilm)+'"]')?.focus({preventScroll:true});
 }
 
-function updateForm(message) {
+function updateForm(message = '') {
   const ready = Boolean(draft);
-  $('#drop-empty').hidden = ready;
-  $('#preview').hidden = !ready;
-  if (ready) $('#preview').src = draft.photo;
-  else $('#preview').removeAttribute('src');
-  $('#drop').classList.toggle('filled', ready);
-  $('#pick').textContent = ready ? '更换照片' : '选择照片';
-  $('#input-palette').innerHTML = ready ? swatches(draft.palette, true)
-    : '<div class="blank-swatches" aria-label="等待照片">'+['#F2F2F1','#E5E5E3','#D8D8D6','#C8C8C6','#B5B5B3'].map(hex => '<i style="background:'+hex+'"></i>').join('')+'</div>';
-  $('#input-status').textContent = message || (importing ? '正在提取照片主色…' : ready
-    ? '点击色值即可复制。' : '选取照片后，在这里查看色值与占比。');
-  $('#match').textContent = busy ? '正在保存…' : (mode === 'rematch' ? '确认匹配' : '开始匹配');
-  $('#match').disabled = !ready || !catalog.movies.length || busy || importing;
+  if (renderedDraft !== draft) {
+    resetCopy();
+    renderedDraft = draft;
+    $('#drop-empty').hidden = ready;
+    $('#preview').hidden = !ready;
+    if (ready) $('#preview').src = draft.photo;
+    else $('#preview').removeAttribute('src');
+    $('#drop').classList.toggle('filled', ready);
+    $('#pick').textContent = ready ? '更换照片' : '选择照片';
+    $('#pick').className = ready ? 'secondary' : 'primary';
+    $('#input-palette').innerHTML = ready ? swatches(draft.palette, true)
+      : '<div class="blank-swatches" aria-label="等待照片"><i></i><i></i><i></i><i></i><i></i></div>';
+    $('#input-status').textContent = ready ? '点击色块复制 HEX 色值' : '选取照片后，在这里查看色值与占比';
+  }
+  $('#photo-status').classList.toggle('error', Boolean(message));
+  $('#photo-status').textContent = message || (importing ? '正在提取主色…' : '照片仅在浏览器内取色');
+  $('#pick').disabled = Boolean(busy);
+  $('#match').textContent = busy || (mode === 'rematch' ? '确认匹配' : '开始匹配');
+  $('#match').disabled = !ready || !catalog.movies.length || Boolean(busy) || importing;
 }
 
 function placeLab(nextMode) {
   generation++;
+  busy = '';
   importing = false;
   mode = nextMode;
   draft = null;
@@ -140,7 +191,7 @@ function placeLab(nextMode) {
   (rematch ? $('#rematch-slot') : $('#home-slot')).append(lab);
   $('#cancel').hidden = !rematch;
   $('#lab-title').textContent = rematch ? '重新匹配' : '照片实验室';
-  $('#palette-heading').textContent = rematch ? '新照片五色色卡' : '照片五色色卡';
+  $('#palette-heading').textContent = rematch ? '新照片五色' : '照片五色';
   $('#lab-help').textContent = rematch ? '选择新照片，确认后将生成一条新的匹配记录。' : '从一张照片的五种颜色，找到配色相近的电影海报。';
   updateForm();
 }
@@ -148,7 +199,6 @@ function placeLab(nextMode) {
 async function importPhoto(file) {
   if (!file || busy) return;
   const task = ++generation;
-  draft = null;
   importing = true;
   updateForm();
   let error = '';
@@ -159,7 +209,7 @@ async function importPhoto(file) {
       return {photo: thumbnail(image, 600), palette};
     });
     if (task === generation) draft = photo;
-  } catch { error = '无法读取这张照片，请选择有可见内容的 JPG、PNG 或 WebP 图片。'; }
+  } catch { error = draft ? '新照片无法读取，仍可用上一张匹配。' : '无法读取图片，请选择有效的 JPG、PNG 或 WebP。'; }
   if (task === generation) {
     importing = false;
     updateForm(error);
@@ -168,19 +218,57 @@ async function importPhoto(file) {
 
 function drawResult(record) {
   const movie = record.winner;
-  $('#result-summary').innerHTML = '<div class="hero-poster">'+posterLink(movie, 'poster',false,record.id)+swatches(movie.palette)+'</div>'
-    + '<div class="result-body"><p class="result-label">'+(record.demo ? '演示匹配结果' : '匹配结果')+'</p><h1 tabindex="-1" id="result-name">'+escapeText(movie.title)+'</h1>'
+  $('#save-status').textContent = record.sessionOnly ? '浏览器存储不可用，本次记录仅在当前页面保留。' : '';
+  const posterClass = movie.wide ? 'hero-poster' : 'hero-poster portrait';
+  $('#result-summary').innerHTML = '<div class="'+posterClass+'">'+posterLink(movie, 'poster',false,record.id)+'</div>'
+    + '<div class="result-body"><p class="result-label">'+(record.demo ? '演示匹配结果' : '与你的照片配色最接近的电影')+'</p><h1 tabindex="-1" id="result-name">'+escapeText(movie.title)+'</h1>'
     + '<p class="result-meta">'+movie.year+' <span>·</span> <a target="_blank" rel="noreferrer" href="'+escapeText(movie.awardUrl || 'https://www.oscars.org/oscars/ceremonies/'+movie.ceremony)+'">'+escapeText(movie.award)+' ↗</a></p>'
-    + '<div class="comparison"><div><h3>你的照片</h3><img class="result-photo" src="'+escapeText(record.photo)+'" alt="当时用于匹配的照片缩略图"></div>'
-    + '<div class="compare-col"><div><h3>照片五色</h3>'+swatches(record.palette)+'</div><div><h3>匹配时的海报五色</h3>'+swatches(movie.palette)+'</div></div></div>'
-    + '<button id="rematch" class="secondary" aria-controls="rematch-slot" aria-expanded="false">重新匹配</button></div>';
-  $('#recommendations').innerHTML = groupedGrid(record.recommendations,record.id) || '<p class="empty">当前片库暂无其他可推荐的海报。</p>';
+    + '<div class="comparison"><h3><img class="result-photo" src="'+escapeText(record.photo)+'" alt="匹配照片缩略图">照片五色</h3>'+swatches(record.palette,true)
+    + '<h3>海报五色</h3>'+swatches(movie.palette,true)
+    + '<p class="feedback" role="status">点击色块复制 HEX 色值</p></div>'
+    + '<div class="result-actions"><button id="rematch" class="secondary" aria-controls="rematch-slot" aria-expanded="false">重新匹配</button>'
+    + '<button id="download-poster" class="primary">下载海报</button></div><p class="download-status" role="status"></p></div>';
+  const download = $('#download-poster');
+  download.disabled = movie.unavailable || !movie.poster;
+  download.onclick = async () => {
+    download.disabled = true;
+    const status = download.parentElement.nextElementSibling;
+    status.textContent = '';
+    let objectURL;
+    try {
+      let href = movie.poster;
+      let extension = 'jpg';
+      if (location.protocol !== 'file:' || !href.startsWith('./posters/')) {
+        const blob = await verifiedBlob(movie);
+        extension = ({'image/png':'png','image/webp':'webp','image/gif':'gif','image/avif':'avif'})[blob.type] || 'jpg';
+        objectURL = URL.createObjectURL(blob);
+        href = objectURL;
+      }
+      if (!download.isConnected || activeRecord !== record || $('#result-view').hidden) return;
+      const link = document.createElement('a');
+      link.href = href;
+      link.download = movie.title.replace(/[<>:"/\\|?*]/g, '_')+'-'+movie.year+'-海报.'+extension;
+      download.after(link);
+      link.click();
+      link.remove();
+    } catch {
+      status.textContent = '海报下载失败，请重试。';
+    } finally {
+      if (objectURL) setTimeout(() => URL.revokeObjectURL(objectURL), 60000);
+      download.disabled = false;
+    }
+  };
+  $('#recommendations').innerHTML = record.recommendations.length
+    ? '<div class="film-grid">'+record.recommendations.map(item => filmCard(item,record.id)).join('')+'</div>'
+    : '<p class="empty">当前片库暂无其他可推荐的海报。</p>';
   if (record.unavailableTitles?.length) {
     const note = document.createElement('p');
     note.textContent = '无法恢复原海报或色卡：'+record.unavailableTitles.join('、');
     $('#recommendations').append(note);
   }
-  prepareCards($('#result-view'));
+  prepareCards($('#result-summary'));
+  // Each recommendation can be displayed, archived and retried independently.
+  $('#recommendations').querySelectorAll('img[data-src]').forEach(img => loadCard(img, record));
   $('#rematch').onclick = () => {
     if (mode === 'rematch') { cancelRematch(); return; }
     placeLab('rematch');
@@ -213,6 +301,171 @@ function ratingRows(movie) {
     return '<li><a href="'+url+'" target="_blank" rel="noopener noreferrer" aria-label="'
       +escapeText('在'+name+'查看《'+movie.title+'》，'+score)+'">'+label+checked+'</a></li>';
   }).join('');
+}
+
+// Keep the same CIELAB conversion and unrounded cluster weights as the matcher.
+function posterPoints(palette) {
+  return palette.filter(({hex, weight}) => /^#[0-9a-f]{6}$/i.test(hex) && weight > 0).map(({hex, weight}) => {
+    const [lightness, a, b] = rgbToLab(parseHex(hex));
+    return {hex, weight, lightness, chroma: Math.hypot(a, b)};
+  });
+}
+
+// Only move the annotations. The centers always stay at their measured coordinates.
+function placeColorLabels(points, width, height) {
+  const labels = [];
+  const halfWidth = 31;
+  const halfHeight = 17;
+  for (const point of points) {
+    let best;
+    for (let y = 22; y <= height - 48; y += 8) {
+      for (let x = 32 + halfWidth; x <= width - halfWidth - 4; x += 8) {
+        if (labels.some(label => Math.abs(label.x-x) < 2*halfWidth + 4 &&
+          Math.abs(label.y-y) < 2*halfHeight + 4)) continue;
+        const dx = Math.max(0, Math.abs(point.x-x) - halfWidth);
+        const dy = Math.max(0, Math.abs(point.y-y) - halfHeight);
+        const gap = Math.hypot(dx, dy) - point.radius;
+        let cost = Math.abs(gap - 19) + Math.hypot(point.x-x, point.y-y) * .2;
+        if (gap < 12) cost += (12-gap) * 5;
+        if (best && cost >= best.cost) continue;
+        for (const other of points) {
+          const edgeX = Math.max(0, Math.abs(other.x-x) - halfWidth);
+          const edgeY = Math.max(0, Math.abs(other.y-y) - halfHeight);
+          const overlap = other.radius + 5 - Math.hypot(edgeX, edgeY);
+          if (overlap > 0) cost += overlap * 20;
+        }
+        if (!best || cost < best.cost) best = {x, y, cost};
+      }
+    }
+    labels.push(best);
+  }
+  return labels;
+}
+
+function createPosterPlot(figure, editions) {
+  const svg = figure.querySelector('svg');
+  const readout = figure.querySelector('output');
+  const palettes = new Map(editions.map(asset => [asset.version, posterPoints(asset.palette)]));
+  // A single range for all versions of this film keeps the scale stable on a switch.
+  const maxChroma = Math.max(...Array.from(palettes.values()).flat().map(p => p.chroma));
+  const tick = Math.max(1, Math.ceil(maxChroma / 4));
+  let selected;
+  let points = [];
+  let pending = [];
+  const visibility = new IntersectionObserver(entries => {
+    if (entries.some(entry => entry.intersectionRatio >= .8)) {
+      for (const animation of pending) animation.play();
+      pending = [];
+      visibility.disconnect();
+    }
+  }, {threshold: .8});
+
+  function inspect(index) {
+    const point = points[index];
+    for (const item of svg.querySelectorAll('[data-point]')) {
+      item.classList.toggle('inspected', Number(item.dataset.point) === index);
+    }
+    readout.textContent = point
+      ? point.hex+'　L* '+point.lightness.toFixed(2)+'　C*ab '+point.chroma.toFixed(2)+'　'+(point.weight*100).toFixed(2)+'%'
+      : 'CIELAB · D65　气泡面积表示颜色占比';
+  }
+  function inspectTarget(event) {
+    const item = event.target.closest('[data-point]');
+    if (item) inspect(Number(item.dataset.point));
+  }
+  svg.addEventListener('pointerover', inspectTarget);
+  svg.addEventListener('click', inspectTarget);
+  svg.addEventListener('focusin', inspectTarget);
+  svg.addEventListener('focusout', () => inspect(-1));
+  svg.addEventListener('pointerleave', () => {
+    if (!svg.contains(document.activeElement)) inspect(-1);
+  });
+
+  function render(animate) {
+    const width = svg.clientWidth;
+    const height = svg.clientHeight;
+    if (!selected || width < 200 || !height) return;
+    const radius = Math.min(46, width * .09);
+    const left = 30 + radius;
+    const right = width - radius - 6;
+    const top = radius + 6;
+    const bottom = height - radius - 32;
+    const x = value => left + (right-left) * value / 100;
+    const y = value => bottom - (bottom-top) * value / (4*tick);
+    // When a second switch interrupts the first, start from the visible circles.
+    const rect = svg.getBoundingClientRect();
+    const previous = animate ? Array.from(svg.querySelectorAll('circle'), circle => {
+      const bounds = circle.getBoundingClientRect();
+      return {
+        x:bounds.left - rect.left + bounds.width/2,
+        y:bounds.top - rect.top + bounds.height/2,
+        radius:bounds.width/2, hex:getComputedStyle(circle).fill
+      };
+    }) : [];
+    points = selected.map(point => ({
+      ...point, x:x(point.lightness), y:y(point.chroma), radius:radius*Math.sqrt(point.weight)
+    }));
+    const labels = placeColorLabels(points, width, height);
+    const grid = [];
+    for (let i = 0; i <= 4; i++) {
+      const px = x(i*25);
+      const py = y(i*tick);
+      grid.push(`<path d="M${px} ${top}V${bottom} M${left} ${py}H${right}"/>
+        <text x="${px}" y="${height-10}" text-anchor="middle">${i*25}</text>
+        <text x="21" y="${py+4}" text-anchor="end">${i*tick}</text>`);
+    }
+    const bubbles = points.map((point, index) =>
+      `<circle data-point="${index}" cx="${point.x}" cy="${point.y}" r="${point.radius}" fill="${point.hex}"/>`);
+    const annotations = points.map((point, index) => {
+      const label = labels[index];
+      const dx = label.x-point.x;
+      const dy = label.y-point.y;
+      const start = point.radius / Math.hypot(dx,dy);
+      const end = 1 - Math.min(31/Math.abs(dx), 17/Math.abs(dy));
+      const description = point.hex+'，占比 '+(point.weight*100).toFixed(2)+'%，明度 '+point.lightness.toFixed(2)+'，彩度 '+point.chroma.toFixed(2);
+      return `<g class="plot-label" data-point="${index}" tabindex="0" role="img" aria-label="${description}">
+        <path d="M${point.x+dx*start} ${point.y+dy*start} L${point.x+dx*end} ${point.y+dy*end}"/>
+        <rect x="${label.x-31}" y="${label.y-17}" width="62" height="34" rx="5"/>
+        <text x="${label.x}" y="${label.y-3}">${point.hex}</text>
+        <text x="${label.x}" y="${label.y+12}">${(point.weight*100).toFixed(1)}%</text>
+      </g>`;
+    });
+    visibility.disconnect();
+    pending = [];
+    svg.innerHTML = `<g class="plot-grid" aria-hidden="true">${grid.join('')}</g>
+      <g class="plot-bubbles" aria-hidden="true">${bubbles.join('')}</g>
+      <g class="plot-annotations">${annotations.join('')}</g>`;
+    inspect(-1);
+    if (!animate || !previous.length || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const animations = Array.from(svg.querySelectorAll('circle'), (circle, index) => {
+      const point = points[index];
+      const from = previous[index] || point;
+      return circle.animate([
+        {transform:`translate(${from.x-point.x}px,${from.y-point.y}px) scale(${from.radius/point.radius})`, fill:from.hex},
+        {transform:'none', fill:point.hex}
+      ], {duration:420, easing:'cubic-bezier(.23,1,.32,1)'});
+    });
+    animations.push(svg.querySelector('.plot-annotations').animate([{opacity:0},{opacity:1}],
+      {delay:210,duration:180,fill:'backwards'}));
+    // The poster arrows can be a full screen above this chart.
+    const visibleHeight = Math.min(rect.bottom, innerHeight) - Math.max(rect.top, 0);
+    if (innerHeight >= height && visibleHeight < height * .8) {
+      pending = animations;
+      for (const animation of pending) animation.pause();
+      visibility.observe(svg);
+    }
+  }
+  const resize = new ResizeObserver(() => {
+    if (!svg.isConnected) {
+      resize.disconnect();
+      visibility.disconnect();
+    } else if (svg.clientWidth) render(false);
+  });
+  resize.observe(svg);
+  return key => {
+    selected = palettes.get(key);
+    render(true);
+  };
 }
 
 function drawFilm() {
@@ -248,18 +501,32 @@ function drawFilm() {
   const date = data.releaseDate?.split('-');
   const release = date ? date[0]+'年'+Number(date[1])+'月'+Number(date[2])+'日' : movie.year+'年';
   const scores = ratingRows(movie);
-  content.innerHTML = '<div class="film-frame"><div class="film-image"></div><button type="button" class="poster-next" aria-label="查看下一张海报" hidden>›</button></div>'
-    + '<div class="film-colors" aria-label="海报五色色卡"></div><div class="poster-status" role="status"></div>'
+  content.innerHTML = '<div class="film-frame"><div class="film-image"></div>'
+    + '<button type="button" class="poster-prev" aria-label="查看上一张海报" hidden>‹</button>'
+    + '<button type="button" class="poster-next" aria-label="查看下一张海报" hidden>›</button></div>'
+    + '<div class="film-colors" aria-label="海报五色色卡"></div>'
+    + '<div class="film-tools"><p class="feedback" role="status"></p><div class="poster-status" role="status"></div></div>'
     + '<div class="film-info">'+heading+'<p>'+escapeText(movie.originalTitle)+'</p><p>上映时间　'+escapeText(release)+(data.releaseRegion?'（'+escapeText(data.releaseRegion)+'）':'')+'</p></div>'
-    + '<section class="film-copy"><h2>平台评分</h2><ul class="rating-list">'+scores+'</ul></section>'
-    + '<section class="film-copy"><h2>剧情简介</h2><p>'+escapeText(data.synopsis || '暂无剧情简介')+'</p></section>';
+    + '<div class="film-analysis"><section class="film-copy"><h2>平台评分</h2><ul class="rating-list">'+scores+'</ul></section>'
+    + '<figure class="poster-plot"><figcaption>海报配色分布</figcaption>'
+    + '<div class="plot-switch" hidden><button type="button" aria-label="对比上一张海报的配色">‹</button>'
+    + '<span aria-live="polite"></span><button type="button" aria-label="对比下一张海报的配色">›</button></div>'
+    + '<div class="plot-axis"><span>彩度 C*<sub>ab</sub> ↑</span><span>明度 L* →</span></div>'
+    + '<svg role="group" aria-label="横轴为明度，纵轴为彩度，气泡面积与颜色占比成正比"></svg>'
+    + '<output></output><div class="plot-status" role="status" hidden></div></figure>'
+    + '<section class="film-copy"><h2>剧情简介</h2><p>'+escapeText(data.synopsis || '暂无剧情简介')+'</p></section></div>';
   const slot = content.querySelector('.film-image');
+  const prev = content.querySelector('.poster-prev');
   const next = content.querySelector('.poster-next');
   const status = content.querySelector('.poster-status');
   const band = content.querySelector('.film-colors');
   const wide = [...versions.values()].filter(asset=>asset.wide).map(asset=>asset.version);
   const order = wide.length ? [...wide] : [...versions.keys()];
   if (version && versions.has(version) && !order.includes(version)) order.unshift(version);
+  const plot = content.querySelector('.poster-plot');
+  const plotSwitch = plot.querySelector('.plot-switch');
+  const plotStatus = plot.querySelector('.plot-status');
+  const updatePlot = createPosterPlot(plot, order.map(key => versions.get(key)));
   // The tallest horizontal edition sets the frame height for the whole gallery.
   const frameRatio = Math.min(16/9,...wide.map(key=>{
     const asset = versions.get(key);
@@ -268,36 +535,37 @@ function drawFilm() {
   const frame = slot.parentElement;
   frame.style.aspectRatio = frameRatio;
   let shown;
-  let loading = false;
+  let revision = 0;
+  let requested;
   async function show(key) {
-    if (loading) return;
+    const request = ++revision;
+    requested = key;
     const hash = location.hash;
     const asset = versions.get(key);
     if (!asset || (recordId && !record)) {
       status.textContent = '无法恢复原海报或色卡';
       return;
     }
-    const current = ()=>slot.isConnected && location.hash===hash;
-    loading = true;
-    next.setAttribute('aria-disabled','true');
+    const current = () => slot.isConnected && location.hash === hash && request === revision;
+    frame.setAttribute('aria-busy', 'true');
     status.textContent = '正在加载海报…';
+    plotStatus.hidden = false;
+    plotStatus.textContent = status.textContent;
     try {
       const image = await preparedImage(asset);
       image.alt = title+' 海报';
       if (!current()) return;
-      frame.style.aspectRatio = asset.wide ? frameRatio : '12 / 7';
+      resetCopy();
       slot.replaceChildren(image);
-      band.replaceChildren(...asset.palette.map(color=>{
-        const chip = document.createElement('div');
-        chip.innerHTML = '<i></i><code></code>';
-        chip.firstChild.style.background = color.hex;
-        chip.lastChild.textContent = color.hex;
-        chip.title = color.hex+' · '+Math.round(color.weight*100)+'%';
-        return chip;
-      }));
+      band.innerHTML = swatches(asset.palette,true);
+      updatePlot(key);
+      plotStatus.hidden = true;
+      plotSwitch.hidden = order.length < 2;
+      plotSwitch.querySelector('span').textContent = (order.indexOf(key)+1)+' / '+order.length;
+      content.querySelector('.feedback').textContent = '点击色块复制 HEX 色值';
       shown = key;
       history.replaceState(history.state,'',filmHash({id:movie.id,version:key},recordId));
-      status.textContent = order.length > 1 ? '海报 '+(order.indexOf(key)+1)+' / '+order.length : '';
+      status.textContent = '海报 '+(order.indexOf(key)+1)+' / '+order.length;
       const source = sources.querySelector('.poster-source') || document.createElement('a');
       source.className = 'poster-source';
       if (/^https:\/\//.test(asset.source)) {
@@ -307,20 +575,30 @@ function drawFilm() {
         source.rel = 'noreferrer';
         sources.append(source);
       } else source.remove();
-      next.hidden = order.length<2;
+      prev.hidden = next.hidden = order.length < 2;
     } catch {
       if (!current()) return;
+      requested = shown;
       status.textContent = '海报加载失败。';
       const retry = document.createElement('button');
       retry.textContent = '重试';
       retry.onclick = ()=>show(key);
       status.append(retry);
+      plotStatus.textContent = '海报加载失败。';
+      const plotRetry = retry.cloneNode(true);
+      plotRetry.onclick = retry.onclick;
+      plotStatus.append(plotRetry);
     } finally {
-      loading = false;
-      next.removeAttribute('aria-disabled');
+      if (request === revision) frame.setAttribute('aria-busy', 'false');
     }
   }
-  next.onclick = ()=>show(order[(order.indexOf(shown)+1)%order.length]);
+  function step(direction) {
+    show(order[(order.indexOf(requested) + direction + order.length) % order.length]);
+  }
+  prev.onclick = () => step(-1);
+  next.onclick = () => step(1);
+  plotSwitch.firstElementChild.onclick = prev.onclick;
+  plotSwitch.lastElementChild.onclick = next.onclick;
   show(version || order[0]);
 
 }
@@ -343,6 +621,13 @@ function restoreOrigin(saved) {
 }
 
 function drawRoute(focus = true) {
+  resetCopy();
+  if (importing || busy) {
+    generation++;
+    importing = false;
+    busy = '';
+    updateForm();
+  }
   const detail = location.hash.startsWith('#film/');
   const wasDetail = !$('#film-view').hidden;
   if ($('#history').open) $('#history').close();
@@ -408,29 +693,49 @@ function openRecord(id) {
   drawRoute();
 }
 
+async function archiveRecommendation(record, version) {
+  const index = record.recommendations.findIndex(item => item.version === version);
+  const item = record.recommendations[index];
+  if (!item || item.poster.startsWith('data:') || location.protocol === 'file:') return;
+  try {
+    const saved = await snapshot(item);
+    record.recommendations[index] = saved;
+    if (!record.sessionOnly) await recordStore.savePoster(record.id, index, saved);
+  } catch {
+    if (activeRecord === record && !record.sessionOnly) {
+      $('#save-status').textContent = '部分推荐海报未能保存，回看时需要重新加载。';
+    }
+  }
+}
+
 async function commitMatch() {
   if (busy || importing || !draft || !catalog.movies.length) return;
-  busy = true;
+  busy = '正在匹配…';
   updateForm();
-  const [winner] = closestFilms(draft.palette, catalog.movies);
-  const recommendations = closestFilms(winner.palette, catalog.movies.filter(movie => movie.id !== winner.id)).slice(0,5);
   const input = draft;
   const task = generation;
-  let snapshots;
-  try { snapshots = await Promise.all([winner,...recommendations].map(snapshot)); }
-  catch {
-    busy = false;
-    updateForm('海报加载失败，请重试匹配。');
+  const [winner] = closestFilms(input.palette, catalog.movies);
+  const recommendations = closestFilms(winner.palette, catalog.movies.filter(movie => movie.id !== winner.id)).slice(0,5);
+  let mainPoster;
+  try {
+    mainPoster = await snapshot(winner);
+  } catch {
+    if (generation !== task) return;
+    busy = '';
+    updateForm('匹配海报加载失败，请重试。');
     return;
   }
-  const record = {id: crypto.randomUUID ? crypto.randomUUID() : Date.now()+'-'+Math.random().toString(36).slice(2), created: Date.now(), ...input, distance:paletteDistance(input.palette,winner.palette), winner:snapshots[0], recommendations:snapshots.slice(1), posterSchema:2, demo: false};
-  let saved = true;
-  try { await recordStore.put(record); } catch { saved = false; }
+  if (generation !== task) return;
+  const record = {
+    id: crypto.randomUUID ? crypto.randomUUID() : Date.now()+'-'+Math.random().toString(36).slice(2),
+    created: Date.now(), ...input, distance: paletteDistance(input.palette,winner.palette),
+    winner: mainPoster, recommendations, posterSchema: 2, demo: false
+  };
+  busy = '正在保存…';
+  updateForm();
+  try { await recordStore.put(record); } catch { record.sessionOnly = true; }
   records.unshift(record);
-  busy = false;
-  $('#notice').textContent = saved ? '' : '浏览器存储不可用，本次记录仅在当前页面保留。';
   if (generation === task) openRecord(record.id);
-  else updateForm();
 }
 
 function drawHistory() {
@@ -458,11 +763,8 @@ $('#file').onchange = event => {
 $('#drop').ondragover = event => { event.preventDefault(); $('#drop').classList.add('dragging'); };
 $('#drop').ondragleave = event => { if (!$('#drop').contains(event.relatedTarget)) $('#drop').classList.remove('dragging'); };
 $('#drop').ondrop = event => { event.preventDefault(); $('#drop').classList.remove('dragging'); importPhoto(event.dataTransfer.files[0]); };
-$('#input-palette').onclick = async event => {
-  const button = event.target.closest('[data-hex]');
-  if (!button) return;
-  try { await navigator.clipboard.writeText(button.dataset.hex); $('#input-status').textContent = '已复制 '+button.dataset.hex; }
-  catch { $('#input-status').textContent = '色值为 '+button.dataset.hex; }
+$('#drop').onclick = event => {
+  if (!draft && !event.target.closest('button,input')) $('#pick').click();
 };
 $('#match').onclick = commitMatch;
 $('#cancel').onclick = cancelRematch;
@@ -470,13 +772,28 @@ $('#history-open').onclick = () => {
   $('#search').value = '';
   drawHistory();
   $('#history').showModal();
+  $('#history-list').scrollTop = 0;
   $('#search').focus();
 };
-$('#history-close').onclick = () => $('#history').close();
+function closeHistory() {
+  $('#history').close();
+  $('#history-open').focus({preventScroll:true});
+}
+$('#history-close').onclick = closeHistory;
+$('#history').onkeydown = event => {
+  if (event.key === 'Escape' && !event.isComposing) {
+    event.preventDefault();
+    closeHistory();
+  }
+};
+$('#history').oncancel = event => {
+  event.preventDefault();
+  closeHistory();
+};
 $('#history').onclick = event => {
   const entry = event.target.closest('[data-record]');
   if (entry) openRecord(entry.dataset.record);
-  else if (event.target === $('#history') && event.clientX < $('#history').getBoundingClientRect().left) $('#history').close();
+  else if (event.target === $('#history') && event.clientX < $('#history').getBoundingClientRect().left) closeHistory();
 };
 $('#search').oninput = drawHistory;
 const firstDecade = decadeOf(Math.min(1920, ...films.map(movie => movie.year)));
@@ -484,6 +801,7 @@ for (let decade=firstDecade; decade<=lastYear; decade+=10) $('#decade').add(new 
 $('#decade').onchange = event => { galleryYear=event.target.value; drawLibrary(); };
 
 async function start() {
+  updateForm();
   drawLibrary();
   const defaults = await loadCatalogCache();
   try {
@@ -492,13 +810,18 @@ async function start() {
       ? await recordStore.legacyCache().catch(()=>[]) : [];
     for (const record of saved) records.push(await repairRecord(record,legacyCache || []));
   } catch { /* Session-only history remains available. */ }
-  drawRoute(false);
+  if (location.hash && location.hash !== '#home') drawRoute(false);
+  else restoreOrigin(history.state?.resume);
+  if ($('#history').open) drawHistory();
   history.scrollRestoration = 'manual';
   window.addEventListener('popstate', () => drawRoute());
   await prepareCatalog(defaults,next => {
+    const changed = next.movies.some((movie, index) => movie !== catalog.movies[index]);
     catalog = next;
-    drawLibrary();
-    updateForm();
+    if (changed) drawLibrary();
+    $('#match').disabled = !draft || !catalog.movies.length || Boolean(busy) || importing;
   });
 }
+document.addEventListener('keydown', () => document.body.classList.add('keyboard'));
+document.addEventListener('pointerdown', () => document.body.classList.remove('keyboard'), true);
 start();

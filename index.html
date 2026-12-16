@@ -2,11 +2,11 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="theme-color" content="#ffffff"><title>同色银幕 · 电影色卡实验室</title>
+  <meta name="theme-color" content="#f7f7f5"><title>同色银幕 · 电影色卡实验室</title>
   <meta name="description" content="从照片中提取五种颜色，在历届奥斯卡最佳影片中寻找配色相近的电影。点开海报，查看对应版本的海报、五色 HEX 色卡和影片故事。">
-  <link rel="stylesheet" href="./styles.css?rev=portrait-library">
+  <link rel="stylesheet" href="./styles.css?rev=palette-workspace">
   <script defer src="./film-data.js?rev=wide-ratings2"></script><script defer src="./films.js?rev=wide-ratings2"></script><script defer src="./palette.js?rev=wide-ratings2"></script>
-  <script defer src="./catalog.js?rev=wide-ratings2"></script><script defer src="./records.js?rev=wide-ratings2"></script><script defer src="./rating-data.js?rev=wide-ratings2"></script><script defer src="./app.js?rev=portrait-library"></script>
+  <script defer src="./catalog.js?rev=wide-ratings2"></script><script defer src="./records.js?rev=palette-workspace"></script><script defer src="./rating-data.js?rev=wide-ratings2"></script><script defer src="./app.js?rev=palette-workspace"></script>
 </head>
 <body>
 <header class="mast"><div class="shell mast-inner">
@@ -23,8 +23,8 @@
   </section>
   <section id="result-view" hidden>
     <div class="result-nav"><a href="#home">← 返回照片实验室</a></div>
-    <div id="result-summary"></div><div id="rematch-slot"></div>
-    <div class="section-head"><div><h2>同色电影推荐</h2><p>根据本次命中海报的五色，从其余获奖电影中选出。</p></div></div>
+    <div id="result-summary"></div><p id="save-status" role="status"></p><div id="rematch-slot"></div>
+    <div class="section-head"><div><h2>同色电影推荐</h2><p>与这张海报配色相近的获奖电影</p></div></div>
     <div id="recommendations"></div>
   </section>
   <section id="film-view" hidden aria-labelledby="film-name">
@@ -35,21 +35,29 @@
 </main>
 <template id="lab-template"><section class="lab" aria-labelledby="lab-title">
   <div class="lab-head"><h1 id="lab-title">照片实验室</h1><p id="lab-help">从一张照片的五种颜色，找到配色相近的电影海报。</p></div>
-  <div class="workspace"><div class="drop" id="drop">
+  <div class="workspace"><div class="photo-area"><div class="drop" id="drop">
     <input id="file" type="file" accept="image/*" hidden>
-    <div class="drop-empty" id="drop-empty"><div class="swatch-fan" aria-hidden="true"><i></i><i></i><i></i></div>
-      <strong>将照片拖到这里</strong><span>JPG、PNG 或 WebP</span></div>
+    <div class="drop-empty" id="drop-empty">
+      <div class="prints" aria-hidden="true">
+        <img src="./posters/376867.jpg" alt="">
+        <img src="./posters/490132.jpg" alt="">
+        <img src="./posters/872585.jpg" alt="">
+      </div>
+      <strong class="desktop-tip">将照片拖到这里</strong><strong class="touch-tip">轻点选择照片</strong>
+      <span>JPG、PNG 或 WebP</span>
+    </div>
     <img id="preview" alt="本次选取的照片" hidden>
-    <div class="photo-actions"><button class="small primary" id="pick">选择照片</button></div>
-  </div><div class="analyzer">
-    <h3 id="palette-heading">照片五色色卡</h3><div id="input-palette"></div>
-    <p id="input-status" class="muted" role="status">选取照片后，在这里查看色值与占比。</p>
+    <button class="primary" id="pick" type="button">选择照片</button>
+  </div><p id="photo-status" role="status">照片仅在浏览器内取色</p></div>
+  <div class="analyzer">
+    <h2 id="palette-heading">照片五色</h2><div id="input-palette"></div>
+    <p id="input-status" class="feedback" role="status">选取照片后，在这里查看色值与占比。</p>
     <div class="match-actions"><button id="match" class="primary" disabled>开始匹配</button><button id="cancel" class="secondary" hidden>取消</button></div>
   </div></div>
 </section></template>
 <dialog class="drawer" id="history" aria-labelledby="history-title">
   <div class="drawer-head"><h2 id="history-title">我的匹配记录</h2><button class="close" id="history-close" aria-label="关闭记录面板">×</button></div>
-  <label class="search"><span aria-hidden="true">⌕</span><input id="search" type="search" placeholder="搜索电影片名" aria-label="搜索匹配电影片名"></label>
+  <label class="search"><span aria-hidden="true"></span><input id="search" type="search" placeholder="搜索电影片名" aria-label="搜索匹配电影片名"></label>
   <div id="history-list"></div>
 </dialog>
 <footer><div class="shell footer-inner"><div><h2>关于项目</h2><p>本片库收录历届奥斯卡最佳影片。选一张照片，用它的五种主色寻找配色相近的电影；点开海报，可以对照海报原图和五个 HEX 色值。</p>

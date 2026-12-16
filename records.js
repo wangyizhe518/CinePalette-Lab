@@ -28,6 +28,17 @@ async function dbOperation(store, mode, action) {
 const recordStore = {
   all: () => dbOperation('matches', 'readonly', store => store.getAll()),
   put: record => dbOperation('matches', 'readwrite', store => store.put(record)),
+  savePoster: (id, index, poster) => dbOperation('matches', 'readwrite', store => {
+    // Read and merge inside one transaction so simultaneous downloads keep each other's snapshots.
+    const request = store.get(id);
+    request.onsuccess = () => {
+      const record = request.result;
+      if (record?.recommendations[index]?.version !== poster.version) return;
+      record.recommendations[index] = poster;
+      store.put(record);
+    };
+    return request;
+  }),
   legacyCache: () => dbOperation('catalog', 'readonly', store => store.get('posters')),
   cached: () => dbOperation('catalog', 'readonly', store => store.get('poster-cache-v2')),
   cache: films => dbOperation('catalog', 'readwrite', store => store.put(films, 'poster-cache-v2')),
