@@ -6,7 +6,6 @@
   --line:#dedfdc;
   --tint:#f3f4f1;
   --out:cubic-bezier(.23,1,.32,1);
-  --drawer:cubic-bezier(.32,.72,0,1);
   color:var(--ink);
   background:#f7f7f5;
 }
@@ -130,6 +129,10 @@ img.poster-image[data-src] {visibility:hidden}
 #result-summary {display:grid;grid-template-columns:1.12fr 1fr;gap:clamp(28px,4vw,60px);align-items:center}
 .hero-poster .poster,#recommendations .poster {aspect-ratio:16/9;background:#202323;color:white}
 .hero-poster.portrait .poster {aspect-ratio:2/3;max-width:280px;margin:auto}
+.hero-poster a,.swipeable,.drawer-head {user-select:none}
+.drawer-head,.swipeable {touch-action:pan-y pinch-zoom;cursor:grab}
+.drawer-head:active,.swipeable:active {cursor:grabbing}
+.poster-flight {position:fixed;inset:0 auto auto 0;pointer-events:none;z-index:20;object-fit:cover;contain:strict}
 .result-label {font-size:14px;margin-bottom:6px}
 .result-actions {display:flex;flex-wrap:wrap;gap:10px}
 .download-status:not(:empty) {margin-top:8px;color:var(--muted);font-size:13px}
@@ -152,7 +155,9 @@ img.poster-image[data-src] {visibility:hidden}
 #film-view {width:min(1200px,calc(100% - clamp(32px,8vw,120px)));margin-inline:auto}
 .film-frame,.film-colors {width:100cqw;margin-inline:calc((100% - 100cqw)/2)}
 .film-frame {aspect-ratio:16/9;max-height:clamp(240px,100svh - 282px,70svh);background:#191b1c;position:relative}
-.film-image {position:absolute;inset:0}
+.film-frame {overflow:hidden}
+.film-image,.film-frame .outgoing {position:absolute;inset:0}
+.film-frame .outgoing {pointer-events:none}
 .film-frame img {display:block;width:100%;height:100%;object-fit:contain}
 .film-frame button {
   position:absolute;top:50%;translate:0 -50%;width:44px;height:44px;border-radius:50%;
@@ -226,6 +231,7 @@ img.poster-image[data-src] {visibility:hidden}
 @media (max-width:820px) {
   #film-content .film-analysis {grid-template-columns:minmax(0,1fr)}
   #film-content .film-analysis .film-copy {max-width:none}
+  #film-content .synopsis {grid-row:1}
   #film-content .film-analysis .film-copy p {max-width:36em}
   #film-content .poster-plot {grid-area:auto}
   .poster-plot output {font-size:12px}
@@ -236,16 +242,9 @@ html:has(.drawer[open]) {overflow:hidden}
   margin:0 0 0 auto;width:min(435px,100%);max-width:100%;height:100dvh;max-height:100dvh;
   border:0;padding:28px;background:white;color:var(--ink);--muted:#656966;--line:#dedfdc;
   box-shadow:-16px 0 60px #20252515;overflow:hidden;flex-direction:column;
-  transform:translateX(100%);
-  transition:transform 200ms var(--drawer),display 200ms allow-discrete,overlay 200ms allow-discrete;
 }
-.drawer::backdrop {background:#171f21;opacity:0;transition:opacity 200ms ease,display 200ms allow-discrete,overlay 200ms allow-discrete}
-.drawer[open] {display:flex;transform:translateX(0);transition-duration:260ms}
-.drawer[open]::backdrop {opacity:.28;transition-duration:260ms}
-@starting-style {
-  .drawer[open] {transform:translateX(100%)}
-  .drawer[open]::backdrop {opacity:0}
-}
+.drawer::backdrop {background:#171f21;opacity:var(--shade,.28)}
+.drawer[open] {display:flex}
 .drawer h2 {font-size:24px}
 .close {width:44px;padding:0;font-size:24px;line-height:1;border-radius:50%}
 .search {background:var(--tint);margin:22px 0;padding:10px 14px;flex-shrink:0}
@@ -281,6 +280,11 @@ footer p {font-size:12px;line-height:1.8}
   .film .poster:hover .poster-image {transform:scale(1.015)}
   .sample:hover b {text-decoration:underline;text-underline-offset:3px}
   .drop:not(.filled):hover {border-color:#70867c}
+}
+@media (prefers-reduced-motion:no-preference) {
+  .hero-poster a[data-ready] {cursor:grab;touch-action:pan-y pinch-zoom;transition:box-shadow 180ms var(--out)}
+  .hero-poster a.tilting {cursor:grabbing;box-shadow:0 14px 26px #14181a35}
+  .hero-poster a[data-ready] img {pointer-events:none}
 }
 @media (max-width:950px) {
   .film-grid {grid-template-columns:repeat(4,minmax(0,1fr))}

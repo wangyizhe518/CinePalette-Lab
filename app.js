@@ -22,6 +22,115 @@ let renderedDraft;
 let importing = false;
 let galleryYear = 'all';
 
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+const easeOut = 'cubic-bezier(.23,1,.32,1)';
+
+// Analytic critically damped spring. Position and velocity survive a change of target.
+function spring(paint, settled = () => {}) {
+  let x = 0, velocity = 0, frame, last, target;
+  function tick(now) {
+    const dt = Math.max(0, (now-last)/1000);
+    last = now;
+    const decay = Math.exp(-25*dt);
+    const slope = velocity + 25*(x-target);
+    x = target + (x-target + slope*dt)*decay;
+    velocity = (velocity-25*slope*dt)*decay;
+    if (reduceMotion.matches || (Math.abs(x-target)<.45 && Math.abs(velocity)<8)) {
+      velocity = 0;
+      paint(x = target);
+      settled(target);
+    } else {
+      paint(x);
+      frame = requestAnimationFrame(tick);
+    }
+  }
+  return {
+    get value() { return x; },
+    hold(value = x) {
+      cancelAnimationFrame(frame);
+      velocity = 0;
+      paint(x = value);
+    },
+    to(value, speed = velocity) {
+      cancelAnimationFrame(frame);
+      target = value;
+      velocity = speed;
+      last = performance.now();
+      tick(last);
+    }
+  };
+}
+
+function trackDrag(node, begin, move, release) {
+  let drag;
+  node.addEventListener('dragstart', e => e.preventDefault());
+  node.onpointerdown = e => {
+    if (drag || !e.isPrimary || e.button || e.target.closest('button') || !begin(e)) return;
+    node.setPointerCapture(e.pointerId);
+    drag = {id:e.pointerId, start:e.clientX, top:e.clientY, last:e.clientX, time:e.timeStamp, speed:0};
+  };
+  node.onpointermove = e => {
+    if (drag?.id !== e.pointerId) return;
+    const dt = e.timeStamp-drag.time;
+    if (dt > 0) {
+      const speed = (e.clientX-drag.last)/dt;
+      drag.speed = dt>60 ? speed : .4*drag.speed + .6*speed;
+    }
+    drag.time = e.timeStamp;
+    drag.last = e.clientX;
+    move(e.clientX-drag.start, e.clientY-drag.top);
+  };
+  node.onlostpointercapture = node.onpointerup = node.onpointercancel = e => {
+    if (drag?.id !== e.pointerId) return;
+    const speed = e.timeStamp-drag.time > 80 ? 0 : Math.max(-2,Math.min(2,drag.speed));
+    drag = null;
+    release(speed, e.type !== 'pointerup');
+  };
+}
+
+function enableTilt(link) {
+  if (!link) return;
+  let startX, startY, width, height, touch, dragged = false;
+  function paint() {
+    link.style.transform = yaw.value || pitch.value
+      ? 'perspective('+Math.max(420,width*1.6)+'px) rotateY('+yaw.value+'deg) rotateX('+pitch.value+'deg)' : '';
+  }
+  const yaw = spring(paint);
+  const pitch = spring(paint);
+  trackDrag(link, e => {
+    dragged = false;
+    if (!link.dataset.ready || reduceMotion.matches) return false;
+    touch = e.pointerType === 'touch';
+    width = link.offsetWidth;
+    height = link.offsetHeight;
+    startX = yaw.value;
+    startY = pitch.value;
+    yaw.hold();
+    pitch.hold();
+    return true;
+  }, (dx,dy) => {
+    if (!dragged) {
+      if (Math.hypot(dx,dy) < (touch ? 8 : 5)) return;
+      if (touch && Math.abs(dy) > Math.abs(dx)) return;
+      dragged = true;
+      link.classList.add('tilting');
+    }
+    yaw.hold(Math.max(-16,Math.min(16,startX+dx*48/width)));
+    pitch.hold(Math.max(-10,Math.min(10,startY-dy*32/height)));
+  }, (speed,cancelled) => {
+    link.classList.remove('tilting');
+    yaw.to(0, cancelled || !dragged ? 0 : speed*12000/width);
+    pitch.to(0);
+  });
+  link.addEventListener('click', e => {
+    if (dragged && e.detail) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+    dragged = false;
+  });
+}
+
 function swatches(palette, withLabels = false) {
   if (!palette?.length) return '<span class="missing-colors">无法恢复原海报色卡</span>';
   const chips = palette.map(color => {
@@ -130,7 +239,7 @@ function posterLink(movie, className, lazy = false, recordId, artwork = movie) {
 function filmCard(movie,recordId) {
   const portrait = !recordId && bundledVersions.get(movie.id)?.[0];
   const artwork = portrait ? {...portrait,title:movie.title} : movie;
-  return '<article class="film">'+posterLink(movie, 'poster', true,recordId,artwork)+'<div class="film-title"><h4>'+escapeText(movie.title)+'</h4><time>'+movie.year+'</time></div>'+swatches(artwork.palette)+'</article>';
+  return '<article class="film" data-id="'+escapeText(movie.id)+'">'+posterLink(movie, 'poster', true,recordId,artwork)+'<div class="film-title"><h4>'+escapeText(movie.title)+'</h4><time>'+movie.year+'</time></div>'+swatches(artwork.palette)+'</article>';
 }
 
 function groupedGrid(list) {
@@ -146,13 +255,38 @@ function groupedGrid(list) {
   }).join('');
 }
 
-function drawLibrary() {
+function drawLibrary(reflow = false) {
+  const library = $('#library');
+  const old = new Map();
+  if (reflow) for (const card of library.querySelectorAll('.film')) {
+    old.set(card.dataset.id, {card, rect:card.getBoundingClientRect()});
+  }
   const focusedFilm = document.activeElement.closest('#library a[data-film]')?.hash;
   const list = catalog.movies.filter(movie => galleryYear === 'all' || decadeOf(movie.year) === Number(galleryYear));
   $('#library-note').textContent = '奥斯卡最佳影片 · '+list.length+' 部';
-  $('#library').innerHTML = groupedGrid([...list].sort((a,b) => b.year-a.year || b.id-a.id))
+  for (const img of library.querySelectorAll('img[data-src]')) cardObserver.unobserve(img);
+  library.innerHTML = groupedGrid([...list].sort((a,b) => b.year-a.year || b.id-a.id))
     || '<p class="empty">'+(catalog.movies.length ? '这个年代暂未收录影片，可以切换到其他年代。' : '正在准备电影海报…')+'</p>';
-  prepareCards($('#library'));
+  if (reflow) {
+    for (const placeholder of library.querySelectorAll('.film')) {
+      const previous = old.get(placeholder.dataset.id);
+      if (!previous) continue;
+      previous.card.getAnimations().forEach(a => a.cancel());
+      placeholder.replaceWith(previous.card);
+    }
+    if (!reduceMotion.matches) for (const card of library.querySelectorAll('.film')) {
+      const rect = card.getBoundingClientRect();
+      if (rect.bottom < 0 || rect.top > innerHeight) continue;
+      const before = old.get(card.dataset.id)?.rect;
+      const dy = before ? before.top-rect.top : 0;
+      if (before && !dy && before.left === rect.left) continue;
+      const from = before && Math.abs(dy)<innerHeight
+        ? {transform:'translate('+(before.left-rect.left)+'px,'+dy+'px)'}
+        : {opacity:0,transform:'translateY(10px)'};
+      card.animate([from,{opacity:1,transform:'none'}],{duration:260,easing:easeOut});
+    }
+  }
+  prepareCards(library);
   if (focusedFilm) $('#library a[href="'+CSS.escape(focusedFilm)+'"]')?.focus({preventScroll:true});
 }
 
@@ -266,6 +400,7 @@ function drawResult(record) {
     note.textContent = '无法恢复原海报或色卡：'+record.unavailableTitles.join('、');
     $('#recommendations').append(note);
   }
+  enableTilt($('.hero-poster a'));
   prepareCards($('#result-summary'));
   // Each recommendation can be displayed, archived and retried independently.
   $('#recommendations').querySelectorAll('img[data-src]').forEach(img => loadCard(img, record));
@@ -514,7 +649,7 @@ function drawFilm() {
     + '<div class="plot-axis"><span>彩度 C*<sub>ab</sub> ↑</span><span>明度 L* →</span></div>'
     + '<svg role="group" aria-label="横轴为明度，纵轴为彩度，气泡面积与颜色占比成正比"></svg>'
     + '<output></output><div class="plot-status" role="status" hidden></div></figure>'
-    + '<section class="film-copy"><h2>剧情简介</h2><p>'+escapeText(data.synopsis || '暂无剧情简介')+'</p></section></div>';
+    + '<section class="film-copy synopsis"><h2>剧情简介</h2><p>'+escapeText(data.synopsis || '暂无剧情简介')+'</p></section></div>';
   const slot = content.querySelector('.film-image');
   const prev = content.querySelector('.poster-prev');
   const next = content.querySelector('.poster-next');
@@ -534,10 +669,37 @@ function drawFilm() {
   }));
   const frame = slot.parentElement;
   frame.style.aspectRatio = frameRatio;
+  const initial = versions.get(version || order[0]);
+  if (initial) slot.dataset.ratio = initial.width/initial.height;
   let shown;
   let revision = 0;
   let requested;
-  async function show(key) {
+  let dragStart, dragging = false;
+  const slide = spring(x => slot.style.transform = x ? 'translateX('+x+'px)' : '');
+  if (order.length > 1) {
+    frame.classList.add('swipeable');
+    trackDrag(frame, () => {
+      if (!shown) return false;
+      dragging = true;
+      dragStart = slide.value;
+      slide.hold();
+      return true;
+    }, dx => {
+      const limit = frame.clientWidth*.45;
+      const x = dragStart+dx;
+      slide.hold(Math.abs(x)<limit ? x : Math.sign(x)*(limit+Math.min(limit*.25,(Math.abs(x)-limit)*.2)));
+    }, (speed,cancelled) => {
+      dragging = false;
+      const dx = slide.value-dragStart;
+      const projected = dx + speed*150;
+      if (!cancelled && Math.abs(dx)>8 && Math.abs(projected)>=frame.clientWidth*.25) {
+        step(-Math.sign(projected));
+      } else {
+        slide.to(0,speed*300);
+      }
+    });
+  }
+  async function show(key, direction = 0) {
     const request = ++revision;
     requested = key;
     const hash = location.hash;
@@ -547,6 +709,17 @@ function drawFilm() {
       return;
     }
     const current = () => slot.isConnected && location.hash === hash && request === revision;
+    if (shown === key) {
+      if (!dragging) slide.to(0);
+      frame.setAttribute('aria-busy','false');
+      plotStatus.hidden = true;
+      status.textContent = '海报 '+(order.indexOf(key)+1)+' / '+order.length;
+      return;
+    }
+    // On a slow connection restore the committed poster while the next one decodes.
+    const restore = slide.value && setTimeout(() => {
+      if (current() && !dragging) slide.to(0);
+    },120);
     frame.setAttribute('aria-busy', 'true');
     status.textContent = '正在加载海报…';
     plotStatus.hidden = false;
@@ -556,6 +729,22 @@ function drawFilm() {
       image.alt = title+' 海报';
       if (!current()) return;
       resetCopy();
+      const previous = slot.firstElementChild;
+      if (previous && direction && !reduceMotion.matches && !dragging) {
+        const offset = slide.value;
+        slide.hold(0);
+        frame.querySelector('.outgoing')?.remove();
+        previous.className = 'outgoing';
+        previous.alt = '';
+        frame.insertBefore(previous,slot);
+        const motion = previous.animate([
+          {transform:'translateX('+offset+'px)'},
+          {transform:'translateX('+(offset-direction*frame.clientWidth*.18)+'px)',opacity:0}
+        ],{duration:230,easing:easeOut});
+        motion.onfinish = () => previous.remove();
+        slide.hold(direction*frame.clientWidth*.18);
+        slide.to(0);
+      } else if (!dragging) slide.to(0);
       slot.replaceChildren(image);
       band.innerHTML = swatches(asset.palette,true);
       updatePlot(key);
@@ -579,21 +768,23 @@ function drawFilm() {
     } catch {
       if (!current()) return;
       requested = shown;
+      if (!dragging) slide.to(0);
       status.textContent = '海报加载失败。';
       const retry = document.createElement('button');
       retry.textContent = '重试';
-      retry.onclick = ()=>show(key);
+      retry.onclick = ()=>show(key,direction);
       status.append(retry);
       plotStatus.textContent = '海报加载失败。';
       const plotRetry = retry.cloneNode(true);
       plotRetry.onclick = retry.onclick;
       plotStatus.append(plotRetry);
     } finally {
+      clearTimeout(restore);
       if (request === revision) frame.setAttribute('aria-busy', 'false');
     }
   }
   function step(direction) {
-    show(order[(order.indexOf(requested) + direction + order.length) % order.length]);
+    show(order[(order.indexOf(requested) + direction + order.length) % order.length],direction);
   }
   prev.onclick = () => step(-1);
   next.onclick = () => step(1);
@@ -613,11 +804,76 @@ function restoreOrigin(saved) {
   if (saved.drawer) {
     $('#search').value = saved.query;
     drawHistory();
-    $('#history').showModal();
+    openDrawer();
     $('#history-list').scrollTop = saved.drawerScroll;
   }
   $(saved.selector)?.focus({preventScroll:true});
   window.scrollTo(0,saved.scroll);
+}
+
+// Use the displayed image bounds, excluding any bars around a contained poster.
+function posterBounds(node) {
+  const rect = node.getBoundingClientRect();
+  const img = node.querySelector('img');
+  const ratio = img?.naturalWidth / img?.naturalHeight || Number(node.dataset.ratio);
+  if (!ratio || node.closest('#library')) return rect;
+  const width = Math.min(rect.width,rect.height*ratio);
+  const height = width/ratio;
+  return new DOMRect(rect.left+(rect.width-width)/2,rect.top+(rect.height-height)/2,width,height);
+}
+
+let flight;
+function capturePoster(node) {
+  const interrupted = flight;
+  flight = null;
+  if (interrupted) {
+    const rect = interrupted.getBoundingClientRect();
+    const opacity = Number(getComputedStyle(interrupted).opacity);
+    interrupted.getAnimations().forEach(a => a.cancel());
+    interrupted.remove();
+    if (opacity>.2 && !reduceMotion.matches) return {canvas:interrupted,rect,opacity};
+  }
+  const image = node?.querySelector('img');
+  if (!image?.naturalWidth || reduceMotion.matches || $('#history').open) return;
+  const rect = posterBounds(node);
+  if (!rect.width || rect.bottom<=0 || rect.top>=innerHeight) return;
+  // The verified image's Blob URL is already revoked. Snapshot decoded pixels.
+  const canvas = document.createElement('canvas');
+  const scale = Math.min(1,1600/Math.max(image.naturalWidth,image.naturalHeight));
+  canvas.width = Math.round(image.naturalWidth*scale);
+  canvas.height = Math.round(image.naturalHeight*scale);
+  const context = canvas.getContext('2d');
+  if (!context) return;
+  context.drawImage(image,0,0,canvas.width,canvas.height);
+  canvas.className = 'poster-flight';
+  canvas.setAttribute('aria-hidden','true');
+  return {canvas,rect,opacity:1};
+}
+
+function flyPoster(snapshot, destination, expanding) {
+  if (!destination || reduceMotion.matches || $('#history').open) return;
+  const end = posterBounds(destination);
+  if (!end.width || end.bottom<=0 || end.top>=innerHeight) return;
+  if (!snapshot) {
+    destination.animate([{opacity:0},{opacity:1}],{duration:150});
+    return;
+  }
+  const {canvas,rect,opacity} = snapshot;
+  const geometry = (box,radius) => ({
+    transform:'translate('+box.left+'px,'+box.top+'px)',
+    width:box.width+'px',height:box.height+'px',borderRadius:radius+'px'
+  });
+  document.body.append(canvas);
+  flight = canvas;
+  const duration = expanding ? 370 : 320;
+  canvas.animate([geometry(rect,expanding?10:0),geometry(end,expanding?0:10)],
+    {duration,easing:'cubic-bezier(.22,.85,.25,1)'});
+  const fade = canvas.animate([{opacity},{opacity,offset:.35},{opacity:0}],{duration});
+  fade.onfinish = () => {
+    canvas.remove();
+    if (flight === canvas) flight = null;
+  };
+  destination.animate([{opacity:0},{opacity:0,offset:.25},{opacity:1}],{duration});
 }
 
 function drawRoute(focus = true) {
@@ -630,7 +886,9 @@ function drawRoute(focus = true) {
   }
   const detail = location.hash.startsWith('#film/');
   const wasDetail = !$('#film-view').hidden;
-  if ($('#history').open) $('#history').close();
+  const origin = detail ? history.state?.origin : history.state?.resume?.selector;
+  const snapshot = detail !== wasDetail && capturePoster(wasDetail ? $('.film-image') : origin && $(origin));
+  if ($('#history').open) dismissDrawer();
   document.body.classList.toggle('film-page', detail);
   $('#film-view').hidden = !detail;
   $('#notice').hidden = detail;
@@ -641,6 +899,7 @@ function drawRoute(focus = true) {
     window.scrollTo(0,0);
     $('#film-name').focus({preventScroll:true});
     restoreOrigin(history.state?.resume);
+    if (!wasDetail && origin) flyPoster(snapshot,$('.film-image'),true);
     return;
   }
   const previousRecord = activeRecord;
@@ -661,6 +920,7 @@ function drawRoute(focus = true) {
   document.title = (activeRecord ? activeRecord.winner.title+' · 匹配结果' : '同色银幕') + ' · 电影色卡实验室';
   window.scrollTo(0,0);
   restoreOrigin(history.state?.resume);
+  if (wasDetail && origin) flyPoster(snapshot,$(origin),false);
 }
 
 // Save small navigation fields in the source history entry, never in a match snapshot.
@@ -681,12 +941,12 @@ document.addEventListener('click', event => {
   const resume = {selector, year:galleryYear, scroll:window.scrollY, drawer,
     query:$('#search').value, drawerScroll:$('#history-list').scrollTop};
   history.replaceState({...history.state, resume}, '');
-  history.pushState({fromLabel:labels[section], fromHash:location.hash || '#home'}, '', link.hash);
+  history.pushState({fromLabel:labels[section], fromHash:location.hash || '#home',origin:selector}, '', link.hash);
   drawRoute();
 });
 
 function openRecord(id) {
-  if ($('#history').open) $('#history').close();
+  if ($('#history').open) dismissDrawer();
   const hash = '#match/'+id;
   if (activeRecord) history.replaceState({},'',hash);
   else history.pushState({},'',hash);
@@ -768,16 +1028,50 @@ $('#drop').onclick = event => {
 };
 $('#match').onclick = commitMatch;
 $('#cancel').onclick = cancelRematch;
+const drawerPanel = $('#history');
+let drawerWidth, drawerStart;
+const drawerSlide = spring(x => {
+  const offset = Math.max(0,Math.min(drawerWidth,x));
+  drawerPanel.style.transform = 'translateX('+offset+'px)';
+  drawerPanel.style.setProperty('--shade',.28*(1-offset/drawerWidth));
+}, target => {
+  if (target && drawerPanel.open) {
+    drawerPanel.close();
+    $('#history-open').focus({preventScroll:true});
+  }
+});
+function dismissDrawer() {
+  drawerSlide.hold(0);
+  drawerPanel.close();
+}
+function openDrawer() {
+  if (!drawerPanel.open) {
+    drawerPanel.showModal();
+    drawerWidth = drawerPanel.offsetWidth;
+    drawerSlide.hold(drawerWidth);
+  }
+  drawerSlide.to(0);
+}
+trackDrag($('.drawer-head'), () => {
+  drawerWidth = drawerPanel.offsetWidth;
+  drawerStart = drawerSlide.value;
+  drawerSlide.hold();
+  return true;
+}, dx => drawerSlide.hold(Math.max(0,Math.min(drawerWidth,drawerStart+dx))),
+(speed,cancelled) => {
+  const close = !cancelled && drawerSlide.value + speed*160 > drawerWidth*.36;
+  drawerSlide.to(close ? drawerWidth : 0, speed*1000);
+});
 $('#history-open').onclick = () => {
   $('#search').value = '';
   drawHistory();
-  $('#history').showModal();
+  openDrawer();
   $('#history-list').scrollTop = 0;
   $('#search').focus();
 };
 function closeHistory() {
-  $('#history').close();
-  $('#history-open').focus({preventScroll:true});
+  drawerWidth = drawerPanel.offsetWidth;
+  drawerSlide.to(drawerWidth);
 }
 $('#history-close').onclick = closeHistory;
 $('#history').onkeydown = event => {
@@ -798,7 +1092,7 @@ $('#history').onclick = event => {
 $('#search').oninput = drawHistory;
 const firstDecade = decadeOf(Math.min(1920, ...films.map(movie => movie.year)));
 for (let decade=firstDecade; decade<=lastYear; decade+=10) $('#decade').add(new Option(decadeLabel(decade),String(decade)));
-$('#decade').onchange = event => { galleryYear=event.target.value; drawLibrary(); };
+$('#decade').onchange = event => { galleryYear=event.target.value; drawLibrary(true); };
 
 async function start() {
   updateForm();
