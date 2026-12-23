@@ -21,19 +21,79 @@ function mountPosterGallery(content, editions, first, title, isActive, onSelect)
   const active = () => frame.isConnected && isActive();
   const gap = 12;
   let shown, requested = first, revision = 0, dragStart, stride;
-  let ready = false;
+  let ready = false, horizontal = false;
   const slide = spring(paint, value => {
     const index = value / 1000;
     if (ready && index === requested && active()) commit(index);
   });
+  const finePointer = matchMedia('(hover:hover) and (pointer:fine)');
+  const tilt = spring(value => {
+    if (shown !== undefined) turn(at(shown).node, value);
+  });
+  let lastClick, pendingTurn, targetTurn, returnDistance = 0;
+  const canTilt = () => !horizontal && frame.getAttribute('aria-busy') === 'false';
+
+  // Let the spring advance before retargeting it, even with many mouse events per frame.
+  function followPointer(amount) {
+    targetTurn = amount;
+    if (pendingTurn) return;
+    pendingTurn = requestAnimationFrame(() => {
+      pendingTurn = 0;
+      tilt.to(targetTurn);
+    });
+  }
+
+  function turn(node, amount) {
+    if (!amount) {
+      node.style.removeProperty('--poster-turn');
+      return;
+    }
+    // A 10% depth slope at the outside edge. Allow for the nearer corner
+    // of a wide poster while keeping its center on the carousel axis.
+    const angle = Math.atan(amount / 1000);
+    const scale = Number(node.dataset.ratio) >= 1 ? 1 - .04 * Math.abs(amount / 100) : 1;
+    node.style.setProperty('--poster-turn', 'perspective(1000px) rotateY('+angle+'rad) scale('+scale+')');
+  }
+
+  if (count > 1) {
+    frame.addEventListener('pointermove', event => {
+      if (event.pointerType !== 'mouse' || event.buttons || !finePointer.matches || reduceMotion.matches) return;
+      if (!canTilt()) return;
+      if (lastClick && Math.hypot(event.clientX-lastClick.x, event.clientY-lastClick.y) < 2) return;
+      lastClick = null;
+      // The frame stays fixed as the centered artwork turns underneath the pointer.
+      const bounds = frame.getBoundingClientRect();
+      const halfWidth = bounds.width / 2;
+      const offset = (event.clientX - bounds.left - halfWidth) / halfWidth;
+      followPointer(100 * Math.max(-1, Math.min(1, offset)));
+    });
+    frame.addEventListener('pointerleave', () => {
+      lastClick = null;
+      if (canTilt()) followPointer(0);
+    });
+  }
 
   function paint(value) {
     const position = value / 1000;
     panels.forEach(({node}, index) => {
       const offset = index - position - Math.round((index-position)/panels.length)*panels.length;
       node.style.visibility = Math.abs(offset) < 1.48 ? 'visible' : 'hidden';
-      node.style.transform = 'translateX(calc('+offset*100+'% + '+offset*gap+'px))';
+      // Keep the carousel position independent of the hover perspective.
+      node.style.translate = 'calc('+offset*100+'% + '+offset*gap+'px)';
       const edge = Math.max(-1, Math.min(1,offset));
+      // Carry the actual hover angle into the slide, even if clicked mid-turn.
+      if (tilt.value) {
+        const centered = 1 - Math.abs(edge);
+        if (node === at(shown).node) {
+          // A quick opposite click can bring the departing poster back to center.
+          const remaining = returnDistance ? Math.min(1, Math.abs(edge) / returnDistance) : 1;
+          turn(node, tilt.value * centered * remaining);
+        } else {
+          turn(node, -Math.abs(tilt.value) * 2 * edge * centered);
+        }
+      } else if (node.style.getPropertyValue('--poster-turn')) {
+        turn(node, 0);
+      }
       node.style.opacity = 1 - Math.abs(edge)*.25;
       // Align portrait artwork to its visible edge as it moves away from center.
       node.style.setProperty('--poster-align', (50-edge*50)+'%');
@@ -70,6 +130,7 @@ function mountPosterGallery(content, editions, first, title, isActive, onSelect)
 
   function commit(index) {
     const panel = at(index);
+    tilt.hold(0);
     if (shown !== undefined) {
       at(shown).node.classList.remove('film-image');
       at(shown).node.setAttribute('aria-hidden','true');
@@ -92,17 +153,23 @@ function mountPosterGallery(content, editions, first, title, isActive, onSelect)
 
   async function show(index, instant = false, speed) {
     const request = ++revision;
+    cancelAnimationFrame(pendingTurn);
+    pendingTurn = 0;
+    if (instant || reduceMotion.matches) tilt.hold(0);
+    else if (canTilt()) tilt.hold();
+    returnDistance = index === shown ? Math.abs(slide.value / 1000 - shown) : 0;
     requested = index;
     ready = false;
     const panel = at(index);
+    frame.setAttribute('aria-busy','true');
     if (!panel.image) {
       if (shown !== undefined) slide.to(shown*1000);
-      frame.setAttribute('aria-busy','true');
       status.textContent = '正在加载海报…';
       try { await load(panel); }
       catch {
         if (!active() || request !== revision) return;
         requested = shown ?? index;
+        tilt.to(0);
         frame.setAttribute('aria-busy','false');
         status.textContent = '海报加载失败。';
         const retry = document.createElement('button');
@@ -125,7 +192,9 @@ function mountPosterGallery(content, editions, first, title, isActive, onSelect)
 
   function navigate(event) {
     const button = event.target.closest('[data-step]');
-    if (button && shown !== undefined) show(requested + Number(button.dataset.step), event.detail === 0);
+    if (!button || shown === undefined) return;
+    lastClick = {x:event.clientX, y:event.clientY};
+    show(requested + Number(button.dataset.step), event.detail === 0);
   }
   function arrowKey(event) {
     if (count < 2 || shown === undefined || event.altKey || event.metaKey || event.ctrlKey) return;
@@ -136,7 +205,6 @@ function mountPosterGallery(content, editions, first, title, isActive, onSelect)
   gallery.onclick = plotSwitch.onclick = navigate;
   gallery.onkeydown = plotSwitch.onkeydown = content.querySelector('h1').onkeydown = arrowKey;
 
-  let horizontal = false;
   // A recognized poster swipe consumes the native pan. Otherwise its momentum
   // can swallow the next tap on a thumbnail. Leave scrolling and pinch zoom native.
   frame.addEventListener('touchmove', event => {

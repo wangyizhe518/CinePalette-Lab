@@ -4,6 +4,7 @@ const path = require('node:path');
 
 const ROOT = __dirname;
 const MIME = {
+  '.glb': 'model/gltf-binary',
   '.html': 'text/html; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -114,6 +115,10 @@ async function proxyPoster(url, response) {
 }
 
 const publicFiles = new Set(['/index.html', '/styles.css', '/app.js', '/poster-gallery.js', '/rating-data.js', '/palette.js', '/catalog.js', '/film-data.js', '/films.js', '/records.js', '/posters/tmdb.svg']);
+for (const name of ['gsap.min.js','Flip.min.js','lenis.min.js','three.min.js','vanta.fog.min.js',
+  'OrbitControls.js','GLTFLoader.js','screen.glb','poster-particles.js']) {
+  publicFiles.add('/motion-vendor/' + name);
+}
 function serveStatic(url, response) {
   let pathname;
   try { pathname = decodeURIComponent(url.pathname); }
@@ -144,4 +149,4 @@ const server = http.createServer(async (request, response) => {
   serveStatic(url, response);
 });
 
-server.listen(PORT, () => console.log(`同色银幕已启动：http://localhost:${PORT}`));
+server.listen(PORT, process.env.PREVIEW_HOST || undefined, () => console.log(`同色银幕已启动：http://localhost:${PORT}`));

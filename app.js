@@ -251,16 +251,145 @@ function groupedGrid(list) {
   }
   return [...groups.keys()].sort((a,b) => b-a).map(start => {
     const group = groups.get(start);
-    return '<section class="decade"><div class="decade-head"><h3>'+decadeLabel(start)+'</h3><span>'+group.length+' 部</span></div><div class="film-grid">'+group.map(movie => filmCard(movie)).join('')+'</div></section>';
+    return '<section class="decade"><div class="decade-head"><div class="era-caption"><h3>'+decadeLabel(start)+'</h3><span>'+group.length+' 部</span></div></div><div class="wall-row">'+group.map(movie => filmCard(movie)).join('')+'</div></section>';
   }).join('');
 }
 
-function drawLibrary(reflow = false) {
-  const library = $('#library');
-  const old = new Map();
-  if (reflow) for (const card of library.querySelectorAll('.film')) {
-    old.set(card.dataset.id, {card, rect:card.getBoundingClientRect()});
+let disposeWall = () => {};
+let wallPaused = false;
+
+// Project each moving poster onto the curved wall.
+// Near the sides the surface rises and grows slightly taller. Verticals stay upright.
+function roomSurface(width) {
+  const drop = Math.min(42, width * .036);
+  const perspective = Math.min(.055, width / 18000);
+  return function project(x) {
+    const u = Math.max(-1, Math.min(1, 2*x/width - 1));
+    return {top:drop*(1-u*u), scale:1 + perspective*u*u};
+  };
+}
+
+// Change the reflection on the pane without moving the type or the controls.
+lab.addEventListener('pointermove', event => {
+  if (event.pointerType !== 'mouse' || reduceMotion.matches) return;
+  const bounds = lab.getBoundingClientRect();
+  lab.style.setProperty('--glint', (event.clientX-bounds.left)/bounds.width*100+'%');
+});
+lab.addEventListener('pointerleave', () => lab.style.removeProperty('--glint'));
+function mountWall(library, searching) {
+  const rows = new Map();
+  const visible = new Set();
+  const listeners = new AbortController();
+  const options = {signal:listeners.signal};
+  let frame = 0, previous = 0;
+  const pause = $('#wall-pause');
+  pause.hidden = searching || reduceMotion.matches || !library.querySelector('.wall-row');
+  pause.setAttribute('aria-pressed', String(wallPaused));
+  pause.textContent = wallPaused ? '继续滚动' : '暂停滚动';
+  pause.onclick = () => {
+    wallPaused = !wallPaused;
+    pause.setAttribute('aria-pressed', String(wallPaused));
+    pause.textContent = wallPaused ? '继续滚动' : '暂停滚动';
+    wake();
+  };
+
+  function curve(row) {
+    const {node,cards,step,width} = row;
+    if (!step) return;
+    const left = node.scrollLeft;
+    const start = Math.max(0,Math.floor(left/step)-1);
+    const end = Math.min(cards.length,Math.ceil((left+width)/step)+1);
+    for (let i=start; i<end; i++) {
+      const x = i*step-left;
+      const a = row.project(x), b = row.project(x+row.cardWidth);
+      // Keep the sides upright while mapping both edges onto the glass profile.
+      const w = a.scale/b.scale;
+      const slope = (b.top*w-a.top)/row.cardWidth;
+      cards[i].style.transform = 'matrix3d('+w+','+slope+',0,'+((w-1)/row.cardWidth)+
+        ',0,'+a.scale+',0,0,0,0,1,0,0,'+a.top+',0,1)';
+    }
   }
+  function wake() {
+    if (!frame && visible.size && !document.hidden && !wallPaused && !reduceMotion.matches && !searching) frame = requestAnimationFrame(tick);
+  }
+  function tick(now) {
+    frame = 0;
+    const dt = previous ? Math.min((now-previous)/1000,.05) : 0;
+    previous = now;
+    for (const row of visible) {
+      const {node,cycle} = row;
+      if (!cycle || row.touching || node.matches(':has(:focus-visible)') || $('#history').open || cancelPremiere) continue;
+      row.speed += ((row.edge ? .6 : .5)-row.speed)*(1-Math.exp(-8*dt));
+      row.position += row.direction*64*row.speed*dt;
+      row.position = cycle + ((row.position-cycle)%cycle+cycle)%cycle;
+      node.scrollLeft = row.position;
+      curve(row);
+    }
+    wake();
+  }
+  const observer = new IntersectionObserver(entries => {
+    for (const entry of entries) {
+      const row = rows.get(entry.target);
+      if (entry.isIntersecting) visible.add(row); else { visible.delete(row); row.edge=false; }
+    }
+    wake();
+  });
+  const resize = new ResizeObserver(entries => {
+    for (const entry of entries) {
+      const row = rows.get(entry.target);
+      if (!entry.contentRect.width) continue;
+      const phase = row.step ? row.position/row.step : 0;
+      row.cardWidth=row.cards[0].getBoundingClientRect().width;
+      row.step=row.cardWidth+parseFloat(getComputedStyle(row.node).columnGap);
+      row.width=entry.contentRect.width;
+      row.project=roomSurface(row.width);
+      row.cycle=row.repeats ? row.step*row.originals : 0;
+      row.position=row.cycle ? row.cycle+(phase%row.originals)*row.step : 0;
+      row.node.scrollLeft=row.position;
+      curve(row);
+    }
+  });
+  library.querySelectorAll('.wall-row').forEach((node,index) => {
+    const originals = Array.from(node.children);
+    const repeats = !searching && !reduceMotion.matches && originals.length>1;
+    // Fill a complete viewport beyond either wrap point, including short decades.
+    if (repeats) for (let copy=1;copy<=1+Math.ceil(9/originals.length);copy++) {
+      for (const card of originals) {
+        const clone=card.cloneNode(true);
+        const link=clone.querySelector('a');
+        if (link) { link.tabIndex=-1; link.dataset.copy=copy; }
+        clone.setAttribute('aria-hidden','true');
+        node.append(clone);
+      }
+    }
+    const row={node, originals:originals.length, repeats, cards:Array.from(node.children),step:0,width:0,position:0,cycle:0,direction:index%2 ? -1 : 1,speed:.5,edge:false,touching:false};
+    rows.set(node,row);
+    observer.observe(node);
+    resize.observe(node);
+    node.addEventListener('pointermove',event=>{
+      if(event.pointerType!=='mouse') return;
+      const x=event.clientX-node.getBoundingClientRect().left, edge=Math.min(100,row.width*.16);
+      row.edge=x<edge || x>row.width-edge;
+    },options);
+    node.addEventListener('pointerleave',()=>row.edge=false,options);
+    node.addEventListener('pointerdown',e=>{row.touching=e.pointerType!=='mouse'},options);
+    node.addEventListener('scroll',()=>{
+      if (Math.abs(node.scrollLeft-row.position)>1) row.position=node.scrollLeft;
+      curve(row);
+    },{...options,passive:true});
+  });
+  function endTouch(){for(const row of rows.values())row.touching=false;}
+  window.addEventListener('pointerup',endTouch,options);
+  window.addEventListener('touchend',endTouch,options);
+  window.addEventListener('touchcancel',endTouch,options);
+  document.addEventListener('visibilitychange',wake,options);
+  return () => {cancelAnimationFrame(frame); listeners.abort(); observer.disconnect(); resize.disconnect();};
+}
+reduceMotion.addEventListener('change',()=>drawLibrary());
+
+function drawLibrary() {
+  const library = $('#library');
+  disposeWall();
   const focusedFilm = document.activeElement.closest('#library a[data-film]')?.hash;
   const query = searchName($('#library-search').value);
   const list = catalog.movies.filter(movie =>
@@ -271,25 +400,8 @@ function drawLibrary(reflow = false) {
   library.innerHTML = groupedGrid([...list].sort((a,b) => b.year-a.year || b.id-a.id))
     || '<p class="empty">'+(!catalog.movies.length ? '正在准备电影海报…' : query
       ? '没有找到符合条件的影片，可以更换片名或年代。' : '这个年代暂未收录影片，可以切换到其他年代。')+'</p>';
-  if (reflow) {
-    for (const placeholder of library.querySelectorAll('.film')) {
-      const previous = old.get(placeholder.dataset.id);
-      if (!previous) continue;
-      previous.card.getAnimations().forEach(a => a.cancel());
-      placeholder.replaceWith(previous.card);
-    }
-    if (!reduceMotion.matches) for (const card of library.querySelectorAll('.film')) {
-      const rect = card.getBoundingClientRect();
-      if (rect.bottom < 0 || rect.top > innerHeight) continue;
-      const before = old.get(card.dataset.id)?.rect;
-      const dy = before ? before.top-rect.top : 0;
-      if (before && !dy && before.left === rect.left) continue;
-      const from = before && Math.abs(dy)<innerHeight
-        ? {transform:'translate('+(before.left-rect.left)+'px,'+dy+'px)'}
-        : {opacity:0,transform:'translateY(10px)'};
-      card.animate([from,{opacity:1,transform:'none'}],{duration:260,easing:easeOut});
-    }
-  }
+  disposeWall = mountWall(library, !!query);
+
   prepareCards(library);
   if (focusedFilm) $('#library a[href="'+CSS.escape(focusedFilm)+'"]')?.focus({preventScroll:true});
 }
@@ -318,6 +430,7 @@ function updateForm(message = '') {
 }
 
 function placeLab(nextMode) {
+  clearToss();
   generation++;
   busy = '';
   importing = false;
@@ -334,8 +447,52 @@ function placeLab(nextMode) {
   updateForm();
 }
 
+let tossEffect;
+function clearToss() {
+  tossEffect?.abort();
+  tossEffect = null;
+}
+async function tossPhoto(src, task) {
+  if (reduceMotion.matches) return;
+  const slot = $('#drop');
+  const card = new Image();
+  card.src = src;
+  card.alt = '';
+  card.className = 'toss-photo';
+  await card.decode();
+  if (task !== generation) return;
+  const effect = new AbortController();
+  tossEffect = effect;
+  const rings = document.createElement('div');
+  rings.className = 'impact-rings';
+  rings.setAttribute('aria-hidden','true');
+  rings.innerHTML = '<i></i><i></i><i></i>';
+  const cleanup = () => {
+    card.remove(); rings.remove(); slot.classList.remove('tossing');
+    if (tossEffect === effect) tossEffect = null;
+  };
+  slot.append(card);
+  slot.classList.add('tossing');
+  const reach = Math.min(150,slot.clientWidth*.32);
+  const frames = Array.from({length:41}, (_,i) => {
+    const t = i/40;
+    // Forward travel eases towards the slot. Initial screen-space slope is -1.
+    const dx = -reach*(1-t)*(1-t)*(1-t);
+    const dy = -3*reach*t*(1-t);
+    return {transform:'translate(-50%,-50%) translate('+dx+'px,'+dy+'px) perspective(650px) rotateX('+(-360*t)+'deg) scale('+(1+.3*Math.sin(Math.PI*t)-.64*t*t)+')'};
+  });
+  const flight = card.animate(frames,{duration:880,fill:'forwards'});
+  effect.signal.addEventListener('abort',()=>{flight.cancel();cleanup();},{once:true});
+  try { await flight.finished; } catch { return; }
+  if (task !== generation) { cleanup(); return; }
+  slot.append(rings);
+  flight.cancel(); card.remove(); slot.classList.remove('tossing');
+  rings.lastElementChild.addEventListener('animationend',cleanup,{once:true});
+}
+
 async function importPhoto(file) {
   if (!file || busy) return;
+  clearToss();
   const task = ++generation;
   importing = true;
   updateForm();
@@ -346,6 +503,7 @@ async function importPhoto(file) {
       if (!palette.length) throw new Error('blank');
       return {photo: thumbnail(image, 600), palette};
     });
+    if (task === generation) await tossPhoto(photo.photo,task);
     if (task === generation) draft = photo;
   } catch { error = draft ? '新照片无法读取，仍可用上一张匹配。' : '无法读取图片，请选择有效的 JPG、PNG 或 WebP。'; }
   if (task === generation) {
@@ -789,7 +947,10 @@ function flyPoster(snapshot, destination, expanding) {
   destination.animate([{opacity:0},{opacity:0,offset:.25},{opacity:1}],{duration});
 }
 
-function drawRoute(focus = true) {
+function drawRoute(focus = true, premiered = false) {
+  posterIntent++;
+  clearToss();
+  cancelPremiere?.();
   resetCopy();
   if (importing || busy) {
     generation++;
@@ -800,7 +961,7 @@ function drawRoute(focus = true) {
   const detail = location.hash.startsWith('#film/');
   const wasDetail = !$('#film-view').hidden;
   const origin = detail ? history.state?.origin : history.state?.resume?.selector;
-  const snapshot = detail !== wasDetail && capturePoster(wasDetail ? $('.film-image') : origin && $(origin));
+  const snapshot = !premiered && detail !== wasDetail && capturePoster(wasDetail ? $('.film-image') : origin && $(origin));
   if ($('#history').open) dismissDrawer();
   document.body.classList.toggle('film-page', detail);
   $('#film-view').hidden = !detail;
@@ -812,7 +973,7 @@ function drawRoute(focus = true) {
     window.scrollTo(0,0);
     $('#film-name').focus({preventScroll:true});
     restoreOrigin(history.state?.resume);
-    if (!wasDetail && origin) flyPoster(snapshot,$('.film-image'),true);
+    if (!premiered && !wasDetail && origin) flyPoster(snapshot,$('.film-image'),true);
     return;
   }
   const previousRecord = activeRecord;
@@ -833,11 +994,38 @@ function drawRoute(focus = true) {
   document.title = (activeRecord ? activeRecord.winner.title+' · 匹配结果' : '同色银幕') + ' · 电影色卡实验室';
   window.scrollTo(0,0);
   restoreOrigin(history.state?.resume);
+  if (location.hash === '#library' && !history.state?.resume) {
+    $('#home-view .section-head').scrollIntoView({block:'start'});
+  }
   if (wasDetail && origin) flyPoster(snapshot,$(origin),false);
 }
 
+let cancelPremiere;
+let posterIntent = 0;
+function playPosterPremiere(image, title) {
+  const dialog = document.createElement('dialog');
+  dialog.className = 'poster-premiere';
+  dialog.setAttribute('aria-label',title+' · 海报聚合');
+  document.body.append(dialog);
+  dialog.showModal();
+  return new Promise(resolve => {
+    const lifecycle = new AbortController();
+    function finish(proceed) {
+      if (lifecycle.signal.aborted) return;
+      lifecycle.abort();
+      dialog.close();
+      dialog.remove();
+      cancelPremiere = null;
+      resolve(proceed);
+    }
+    cancelPremiere = () => finish(false);
+    dialog.oncancel = event => { event.preventDefault(); finish(false); };
+    reduceMotion.addEventListener('change', () => finish(true), {signal:lifecycle.signal});
+    renderPosterParticles(dialog, image, lifecycle.signal).then(() => finish(true), () => finish(true));
+  });
+}
 // Save small navigation fields in the source history entry, never in a match snapshot.
-document.addEventListener('click', event => {
+document.addEventListener('click', async event => {
   const link = event.target.closest('a[data-film], #film-back');
   if (!link || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
   if (link.id === 'film-back') {
@@ -845,17 +1033,44 @@ document.addEventListener('click', event => {
     return;
   }
   event.preventDefault();
+  if (cancelPremiere) return;
   const drawer = $('#history').open;
   const section = link.closest('#library, #result-summary, #recommendations, #history-list').id;
   const labels = {library:'电影库','result-summary':'匹配结果',recommendations:'同色推荐','history-list':'匹配记录'};
   const row = link.closest('[data-row]');
   const selector = (row ? '[data-row="'+CSS.escape(row.dataset.row)+'"]' : '#'+section)
-    +' a[href="'+CSS.escape(link.hash)+'"]';
+    +' a[href="'+CSS.escape(link.hash)+'"]'+(link.dataset.copy ? '[data-copy="'+link.dataset.copy+'"]' : '');
   const resume = {selector, year:galleryYear, libraryQuery:$('#library-search').value, scroll:window.scrollY, drawer,
     query:$('#search').value, drawerScroll:$('#history-list').scrollTop};
+  let premiered = false;
+  let targetHash = link.hash;
+  let image = link.querySelector('img');
+  if (section==='library' && image && !reduceMotion.matches) {
+    const intent = ++posterIntent;
+    try {
+      const id=Number(link.closest('.film').dataset.id);
+      const versions=bundledVersions.get(id) || [];
+      const movie=catalog.movies.find(item=>item.id===id);
+      const asset=(movie?.wide && movie.version===decodeURIComponent(link.hash.split('/')[2]) ? movie : null)
+        || versions.find(a=>a.wide);
+      if (asset) {
+        image=await preparedImage(asset);
+        targetHash=filmHash({id,version:asset.version});
+        image.alt=link.getAttribute('aria-label');
+      } else if (!image.naturalWidth && image.dataset.src) {
+        image = await preparedImage({poster:image.dataset.src,version:image.dataset.version});
+      }
+      if (intent !== posterIntent || !link.isConnected) return;
+      if (!await playPosterPremiere(image,image.alt)) return;
+      premiered=true;
+    } catch {
+      if (intent !== posterIntent || !link.isConnected) return;
+      // Navigate directly if decoding or pixel sampling is unavailable.
+    }
+  }
   history.replaceState({...history.state, resume}, '');
-  history.pushState({fromLabel:labels[section], fromHash:location.hash || '#home',origin:selector}, '', link.hash);
-  drawRoute();
+  history.pushState({fromLabel:labels[section], fromHash:location.hash || '#home',origin:selector}, '', targetHash);
+  drawRoute(true,premiered);
 });
 
 function openRecord(id) {
