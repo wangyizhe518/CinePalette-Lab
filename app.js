@@ -262,11 +262,15 @@ function drawLibrary(reflow = false) {
     old.set(card.dataset.id, {card, rect:card.getBoundingClientRect()});
   }
   const focusedFilm = document.activeElement.closest('#library a[data-film]')?.hash;
-  const list = catalog.movies.filter(movie => galleryYear === 'all' || decadeOf(movie.year) === Number(galleryYear));
-  $('#library-note').textContent = '奥斯卡最佳影片 · '+list.length+' 部';
+  const query = searchName($('#library-search').value);
+  const list = catalog.movies.filter(movie =>
+    (galleryYear === 'all' || decadeOf(movie.year) === Number(galleryYear)) &&
+    (!query || searchName(movie.title).includes(query) || searchName(movie.originalTitle).includes(query)));
+  $('#library-note').textContent = (query ? '搜索结果' : '奥斯卡最佳影片')+' · '+list.length+' 部';
   for (const img of library.querySelectorAll('img[data-src]')) cardObserver.unobserve(img);
   library.innerHTML = groupedGrid([...list].sort((a,b) => b.year-a.year || b.id-a.id))
-    || '<p class="empty">'+(catalog.movies.length ? '这个年代暂未收录影片，可以切换到其他年代。' : '正在准备电影海报…')+'</p>';
+    || '<p class="empty">'+(!catalog.movies.length ? '正在准备电影海报…' : query
+      ? '没有找到符合条件的影片，可以更换片名或年代。' : '这个年代暂未收录影片，可以切换到其他年代。')+'</p>';
   if (reflow) {
     for (const placeholder of library.querySelectorAll('.film')) {
       const previous = old.get(placeholder.dataset.id);
@@ -636,169 +640,78 @@ function drawFilm() {
   const date = data.releaseDate?.split('-');
   const release = date ? date[0]+'年'+Number(date[1])+'月'+Number(date[2])+'日' : movie.year+'年';
   const scores = ratingRows(movie);
-  content.innerHTML = '<div class="film-frame"><div class="film-image"></div>'
-    + '<button type="button" class="poster-prev" aria-label="查看上一张海报" hidden>‹</button>'
-    + '<button type="button" class="poster-next" aria-label="查看下一张海报" hidden>›</button></div>'
-    + '<div class="film-colors" aria-label="海报五色色卡"></div>'
-    + '<div class="film-tools"><p class="feedback" role="status"></p><div class="poster-status" role="status"></div></div>'
-    + '<div class="film-info">'+heading+'<p>'+escapeText(movie.originalTitle)+'</p><p>上映时间　'+escapeText(release)+(data.releaseRegion?'（'+escapeText(data.releaseRegion)+'）':'')+'</p></div>'
-    + '<div class="film-analysis"><section class="film-copy"><h2>平台评分</h2><ul class="rating-list">'+scores+'</ul></section>'
+  content.innerHTML = '<header class="film-info"><p>'+escapeText(movie.originalTitle)+'</p>'+heading
+    + '<p>'+escapeText(release)+(data.releaseRegion?'（'+escapeText(data.releaseRegion)+'）':'')+' · '+escapeText(movie.award || '获奖电影')+'</p></header>'
+    + '<section class="poster-gallery" aria-label="海报展映"><div class="film-frame">'
+    + '<button class="poster-edge" data-step="-1" hidden><span>上一张</span></button>'
+    + '<button class="poster-edge" data-step="1" hidden><span>下一张</span></button></div>'
+    + '<div class="poster-dock"><button data-step="-1" hidden><img alt="" hidden><span>上一张</span></button>'
+    + '<div class="poster-status" role="status"></div>'
+    + '<button data-step="1" hidden><img alt="" hidden><span>下一张</span></button></div></section>'
+    + '<details class="color-details"><summary><span>海报五色</span><span class="analysis-action">查看色彩分析</span>'
+    + '<span class="color-ribbon" aria-hidden="true"></span></summary>'
+    + '<div class="film-colors" aria-label="海报五色色卡"></div><p class="feedback" role="status"></p>'
     + '<figure class="poster-plot"><figcaption>海报配色分布</figcaption>'
-    + '<div class="plot-switch" hidden><button type="button" aria-label="对比上一张海报的配色">‹</button>'
-    + '<span aria-live="polite"></span><button type="button" aria-label="对比下一张海报的配色">›</button></div>'
+    + '<div class="plot-switch" hidden><button data-step="-1" aria-label="对比上一版海报">上一版</button>'
+    + '<span></span><button data-step="1" aria-label="对比下一版海报">下一版</button></div>'
     + '<div class="plot-axis"><span>彩度 C*<sub>ab</sub> ↑</span><span>明度 L* →</span></div>'
     + '<svg role="group" aria-label="横轴为明度，纵轴为彩度，气泡面积与颜色占比成正比"></svg>'
-    + '<output></output><div class="plot-status" role="status" hidden></div></figure>'
+    + '<output></output><div class="plot-status" role="status" hidden></div></figure></details>'
+    + '<div class="film-analysis"><section class="film-copy"><h2>平台评分</h2><ul class="rating-list">'+scores+'</ul></section>'
     + '<section class="film-copy synopsis"><h2>剧情简介</h2><p>'+escapeText(data.synopsis || '暂无剧情简介')+'</p></section></div>';
-  const slot = content.querySelector('.film-image');
-  const prev = content.querySelector('.poster-prev');
-  const next = content.querySelector('.poster-next');
-  const status = content.querySelector('.poster-status');
-  const band = content.querySelector('.film-colors');
-  const wide = [...versions.values()].filter(asset=>asset.wide).map(asset=>asset.version);
-  const order = wide.length ? [...wide] : [...versions.keys()];
-  if (version && versions.has(version) && !order.includes(version)) order.unshift(version);
-  const plot = content.querySelector('.poster-plot');
-  const plotSwitch = plot.querySelector('.plot-switch');
-  const plotStatus = plot.querySelector('.plot-status');
-  const updatePlot = createPosterPlot(plot, order.map(key => versions.get(key)));
-  // The tallest horizontal edition sets the frame height for the whole gallery.
-  const frameRatio = Math.min(16/9,...wide.map(key=>{
-    const asset = versions.get(key);
-    return asset.width / asset.height;
-  }));
-  const frame = slot.parentElement;
-  frame.style.aspectRatio = frameRatio;
-  const initial = versions.get(version || order[0]);
-  if (initial) slot.dataset.ratio = initial.width/initial.height;
-  let shown;
-  let revision = 0;
-  let requested;
-  let dragStart, dragging = false;
-  const slide = spring(x => slot.style.transform = x ? 'translateX('+x+'px)' : '');
-  if (order.length > 1) {
-    frame.classList.add('swipeable');
-    trackDrag(frame, () => {
-      if (!shown) return false;
-      dragging = true;
-      dragStart = slide.value;
-      slide.hold();
-      return true;
-    }, dx => {
-      const limit = frame.clientWidth*.45;
-      const x = dragStart+dx;
-      slide.hold(Math.abs(x)<limit ? x : Math.sign(x)*(limit+Math.min(limit*.25,(Math.abs(x)-limit)*.2)));
-    }, (speed,cancelled) => {
-      dragging = false;
-      const dx = slide.value-dragStart;
-      const projected = dx + speed*150;
-      if (!cancelled && Math.abs(dx)>8 && Math.abs(projected)>=frame.clientWidth*.25) {
-        step(-Math.sign(projected));
-      } else {
-        slide.to(0,speed*300);
-      }
-    });
+
+  const editions = [...versions.values()].sort((a,b) => Number(!!b.wide) - Number(!!a.wide));
+  const first = version ? editions.findIndex(asset => asset.version === version) : 0;
+  if (!editions[first] || (recordId && !record)) {
+    content.querySelector('.poster-status').textContent = '无法恢复原海报或色卡';
+    content.querySelector('.color-details').hidden = true;
+    return;
   }
-  async function show(key, direction = 0) {
-    const request = ++revision;
-    requested = key;
-    const hash = location.hash;
-    const asset = versions.get(key);
-    if (!asset || (recordId && !record)) {
-      status.textContent = '无法恢复原海报或色卡';
-      return;
-    }
-    const current = () => slot.isConnected && location.hash === hash && request === revision;
-    if (shown === key) {
-      if (!dragging) slide.to(0);
-      frame.setAttribute('aria-busy','false');
-      plotStatus.hidden = true;
-      status.textContent = '海报 '+(order.indexOf(key)+1)+' / '+order.length;
-      return;
-    }
-    // On a slow connection restore the committed poster while the next one decodes.
-    const restore = slide.value && setTimeout(() => {
-      if (current() && !dragging) slide.to(0);
-    },120);
-    frame.setAttribute('aria-busy', 'true');
-    status.textContent = '正在加载海报…';
-    plotStatus.hidden = false;
-    plotStatus.textContent = status.textContent;
-    try {
-      const image = await preparedImage(asset);
-      image.alt = title+' 海报';
-      if (!current()) return;
+
+  const plot = content.querySelector('.poster-plot');
+  const details = content.querySelector('.color-details');
+  details.ontoggle = () => {
+    details.querySelector('.analysis-action').textContent = details.open ? '收起色彩分析' : '查看色彩分析';
+  };
+  const updatePlot = createPosterPlot(plot, editions);
+  const band = content.querySelector('.film-colors');
+  let activeHash = location.hash;
+  mountPosterGallery(content, editions, first, title,
+    () => !$('#film-view').hidden && location.hash === activeHash,
+    (asset, index) => {
       resetCopy();
-      const previous = slot.firstElementChild;
-      if (previous && direction && !reduceMotion.matches && !dragging) {
-        const offset = slide.value;
-        slide.hold(0);
-        frame.querySelector('.outgoing')?.remove();
-        previous.className = 'outgoing';
-        previous.alt = '';
-        frame.insertBefore(previous,slot);
-        const motion = previous.animate([
-          {transform:'translateX('+offset+'px)'},
-          {transform:'translateX('+(offset-direction*frame.clientWidth*.18)+'px)',opacity:0}
-        ],{duration:230,easing:easeOut});
-        motion.onfinish = () => previous.remove();
-        slide.hold(direction*frame.clientWidth*.18);
-        slide.to(0);
-      } else if (!dragging) slide.to(0);
-      slot.replaceChildren(image);
-      band.innerHTML = swatches(asset.palette,true);
-      updatePlot(key);
-      plotStatus.hidden = true;
-      plotSwitch.hidden = order.length < 2;
-      plotSwitch.querySelector('span').textContent = (order.indexOf(key)+1)+' / '+order.length;
+      band.innerHTML = swatches(asset.palette, true);
+      const ribbon = content.querySelector('.color-ribbon');
+      ribbon.replaceChildren(...asset.palette.map(({hex, weight}) => {
+        const color = document.createElement('i');
+        color.style.backgroundColor = hex;
+        color.style.flex = String(weight);
+        return color;
+      }));
       content.querySelector('.feedback').textContent = '点击色块复制 HEX 色值';
-      shown = key;
-      history.replaceState(history.state,'',filmHash({id:movie.id,version:key},recordId));
-      status.textContent = '海报 '+(order.indexOf(key)+1)+' / '+order.length;
+      updatePlot(asset.version);
+      plot.querySelector('.plot-switch').hidden = editions.length < 2;
+      plot.querySelector('.plot-switch span').textContent = (index+1)+' / '+editions.length;
+      activeHash = filmHash({id:movie.id,version:asset.version},recordId);
+      history.replaceState(history.state,'',activeHash);
       const source = sources.querySelector('.poster-source') || document.createElement('a');
-      source.className = 'poster-source';
       if (/^https:\/\//.test(asset.source)) {
+        source.className = 'poster-source';
         source.href = asset.source;
         source.textContent = '当前海报来源 ↗';
         source.target = '_blank';
         source.rel = 'noreferrer';
         sources.append(source);
       } else source.remove();
-      prev.hidden = next.hidden = order.length < 2;
-    } catch {
-      if (!current()) return;
-      requested = shown;
-      if (!dragging) slide.to(0);
-      status.textContent = '海报加载失败。';
-      const retry = document.createElement('button');
-      retry.textContent = '重试';
-      retry.onclick = ()=>show(key,direction);
-      status.append(retry);
-      plotStatus.textContent = '海报加载失败。';
-      const plotRetry = retry.cloneNode(true);
-      plotRetry.onclick = retry.onclick;
-      plotStatus.append(plotRetry);
-    } finally {
-      clearTimeout(restore);
-      if (request === revision) frame.setAttribute('aria-busy', 'false');
-    }
-  }
-  function step(direction) {
-    show(order[(order.indexOf(requested) + direction + order.length) % order.length],direction);
-  }
-  prev.onclick = () => step(-1);
-  next.onclick = () => step(1);
-  plotSwitch.firstElementChild.onclick = prev.onclick;
-  plotSwitch.lastElementChild.onclick = next.onclick;
-  show(version || order[0]);
-
+    });
 }
 
 function restoreOrigin(saved) {
   if (!saved) return;
-  if (galleryYear !== saved.year) {
+  if (galleryYear !== saved.year || $('#library-search').value !== (saved.libraryQuery || '')) {
     galleryYear = saved.year;
     $('#decade').value = galleryYear;
+    $('#library-search').value = saved.libraryQuery || '';
     drawLibrary();
   }
   if (saved.drawer) {
@@ -938,7 +851,7 @@ document.addEventListener('click', event => {
   const row = link.closest('[data-row]');
   const selector = (row ? '[data-row="'+CSS.escape(row.dataset.row)+'"]' : '#'+section)
     +' a[href="'+CSS.escape(link.hash)+'"]';
-  const resume = {selector, year:galleryYear, scroll:window.scrollY, drawer,
+  const resume = {selector, year:galleryYear, libraryQuery:$('#library-search').value, scroll:window.scrollY, drawer,
     query:$('#search').value, drawerScroll:$('#history-list').scrollTop};
   history.replaceState({...history.state, resume}, '');
   history.pushState({fromLabel:labels[section], fromHash:location.hash || '#home',origin:selector}, '', link.hash);
@@ -1093,6 +1006,16 @@ $('#search').oninput = drawHistory;
 const firstDecade = decadeOf(Math.min(1920, ...films.map(movie => movie.year)));
 for (let decade=firstDecade; decade<=lastYear; decade+=10) $('#decade').add(new Option(decadeLabel(decade),String(decade)));
 $('#decade').onchange = event => { galleryYear=event.target.value; drawLibrary(true); };
+$('#library-search').oninput = event => { if (!event.isComposing) drawLibrary(); };
+$('#library-search').addEventListener('compositionend', () => drawLibrary());
+$('.library-filters').onsubmit = event => {
+  event.preventDefault();
+  drawLibrary();
+  if (matchMedia('(pointer:coarse)').matches && document.activeElement === $('#library-search')) {
+    $('#library-search').blur();
+  }
+  event.currentTarget.closest('.section-head').scrollIntoView({block:'start'});
+};
 
 async function start() {
   updateForm();

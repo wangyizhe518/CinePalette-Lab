@@ -106,6 +106,13 @@ main {padding-block:32px 64px}
 .feedback code {user-select:all}
 .section-head {margin:44px 0 21px}
 .section-head h2 {font-size:clamp(24px,2.3vw,32px)}
+.library-filters {display:flex;align-items:center;gap:10px;max-width:100%}
+.library-filters .search {margin:0;min-width:0;flex:1 1 16em;background:white}
+.library-filters button {flex:none}
+@media (max-width:600px) {
+  .library-filters {width:100%;display:grid;grid-template-columns:minmax(0,1fr) auto}
+  .library-filters .filter {grid-column:1/-1}
+}
 .filter select {padding-inline:14px;max-width:100%}
 .decade {margin-bottom:36px}
 .decade-head {gap:10px;margin-bottom:18px}
@@ -145,87 +152,88 @@ img.poster-image[data-src] {visibility:hidden}
 #rematch-slot .lab-head h1 {font-size:25px}
 .empty {background:var(--tint);padding:22px;border-radius:10px;font-size:14px;color:var(--muted)}
 .notice:not(:empty),#save-status:not(:empty) {padding:14px 0;font-size:14px}
-.film-page {background:#222426;color:#eee;--line:#474a4c;--muted:#c0c1c2}
-.film-page .mast,.film-page footer {background:#222426}
-.film-page .brand-sub {color:#c3c4c5}
-.film-page .mark i:first-child {background:#8ec0c4}
-.film-page .pill {background:#303335;border-color:var(--line)}
-.film-nav {margin-bottom:18px;font-size:14px;color:#d6d8d9}
-.film-page main.shell {width:100%;container-type:inline-size;padding-top:22px}
-#film-view {width:min(1200px,calc(100% - clamp(32px,8vw,120px)));margin-inline:auto}
-.film-frame,.film-colors {width:100cqw;margin-inline:calc((100% - 100cqw)/2)}
-.film-frame {aspect-ratio:16/9;max-height:clamp(240px,100svh - 282px,70svh);background:#191b1c;position:relative}
-.film-frame {overflow:hidden}
-.film-image,.film-frame .outgoing {position:absolute;inset:0}
-.film-frame .outgoing {pointer-events:none}
-.film-frame img {display:block;width:100%;height:100%;object-fit:contain}
-.film-frame button {
-  position:absolute;top:50%;translate:0 -50%;width:44px;height:44px;border-radius:50%;
-  background:#fffffff2;color:var(--ink);box-shadow:0 2px 8px #0004;font:32px/1 Arial;
+.film-page {background:white;min-height:100vh}
+.film-nav {margin-bottom:14px;font-size:14px;color:var(--muted)}
+.film-info {margin-bottom:18px}
+.film-info h1 {font-size:clamp(32px,4.8vw,60px);letter-spacing:-.045em;margin:3px 0}
+.film-info p {font-size:14px;color:var(--muted)}
+.poster-gallery {border:1px solid var(--line);border-radius:18px;overflow:hidden}
+.film-frame {
+  --inset:clamp(60px,11%,120px);--pad:clamp(12px,2vw,24px);
+  position:relative;isolation:isolate;overflow:hidden;padding-block:var(--pad);
+  background:color-mix(in srgb,var(--poster-tint,#c7c5c3) 9%,white);
+  transition:background-color 180ms var(--out);touch-action:pan-y pinch-zoom;user-select:none;
 }
-.poster-next {right:12px}
-.poster-prev {left:12px}
-.film-colors {min-height:102px}
-.film-colors .sample i {height:56px;border-radius:0}
-.film-tools {flex-wrap:wrap;color:var(--muted);font-size:13px;gap:6px}
-.film-tools .feedback {margin:8px 0}
-.poster-status {font-variant-numeric:tabular-nums}
+.film-frame::before {content:"";display:block;margin-inline:var(--inset);aspect-ratio:16/9;max-height:60svh}
+.film-frame.single {--inset:12px}
+.poster-panel {position:absolute;inset:var(--pad) var(--inset);pointer-events:none;overflow:hidden;border-radius:10px}
+.poster-panel img {display:block;width:100%;height:100%;object-fit:contain;object-position:var(--poster-align,50%) 50%}
+.poster-edge {
+  position:absolute;z-index:1;inset-block:var(--pad);width:calc(var(--inset) - 12px);
+  display:flex;align-items:end;justify-content:center;padding-bottom:12px;color:white;
+}
+.poster-edge[data-step="-1"] {left:0;border-radius:0 10px 10px 0}
+.poster-edge[data-step="1"] {right:0;border-radius:10px 0 0 10px}
+.poster-edge span {background:#1c1b20db;padding:4px 7px;border-radius:6px;font-size:12px;white-space:nowrap}
+.poster-edge:focus-visible {outline-offset:-3px}
+.poster-edge:is(:hover,:focus-visible) span {background:#17181a}
+.poster-edge:not(:disabled):active {scale:1;background:#181a1b12}
+.poster-dock {display:flex;justify-content:center;align-items:center;gap:8px;padding:8px}
+.poster-dock [data-step] {display:none}
+.poster-status {font-size:13px;font-variant-numeric:tabular-nums;color:var(--muted);text-align:center}
 .poster-status button {margin-left:.5em;text-decoration:underline;min-height:44px}
-.film-info {margin-top:32px}
-.film-info h1,#film-name {font-size:clamp(30px,4vw,48px)}
-.film-info p {margin-top:7px;color:#cccecf}
+@media (hover:none),(pointer:coarse) {
+  .film-frame {--inset:5%}
+  .poster-edge {display:none}
+  .poster-dock {justify-content:space-evenly}
+  .poster-dock [data-step] {display:grid;justify-items:center;gap:3px;min-width:60px;min-height:44px;border:1px solid var(--line);border-radius:8px;padding:4px 8px;font-size:12px}
+  .poster-dock img {width:60px;height:32px;object-fit:cover;border-radius:4px}
+}
+.color-details {margin-top:20px}
+.color-details summary {display:grid;grid-template-columns:1fr auto;align-items:center;gap:8px;cursor:pointer;font-weight:650;list-style:none}
+.color-details summary::-webkit-details-marker {display:none}
+.analysis-action {font-size:13px;font-weight:550;color:var(--muted)}
+.color-ribbon {display:flex;grid-column:1/-1;height:16px;overflow:hidden;border-radius:5px;background:var(--tint)}
+.film-colors {margin-top:14px}
+.film-colors .sample i {height:52px}
+.color-details .feedback {margin:6px 0}
 .film-copy {margin-top:32px;max-width:36em}
 .film-copy h2 {font-size:20px}
 .rating-list {margin:14px 0 0;padding:0;list-style:none;border-top:1px solid var(--line)}
 .rating-list li {border-bottom:1px solid var(--line)}
 .rating-list li>a,.rating-list li>div {display:grid;grid-template-columns:1fr auto;align-items:center;min-height:48px;padding:9px 4px}
-.rating-list small {grid-column:2;text-align:right;color:#bfc4c4;font-size:12px}
+.rating-list small {grid-column:2;text-align:right;color:var(--muted);font-size:12px}
 .rating-list span {font-variant-numeric:tabular-nums}
-.film-copy p {line-height:1.85;margin-top:12px;color:#d0d2d3}
-#film-content .film-analysis {
-  display:grid;
-  grid-template-columns:minmax(0,1fr) minmax(0,1fr);
-  column-gap:clamp(32px,5vw,72px);
-  align-content:start;
-}
-#film-content .poster-plot {
-  grid-area:1 / 2 / 3 / 3;
-  display:grid;
-  grid-template-columns:1fr auto;
-  align-self:start;
-  align-items:center;
-  min-width:0;
-  margin:32px 0 0;
-  font-variant-numeric:tabular-nums;
-}
-.poster-plot figcaption {font-size:20px;line-height:1.3;font-weight:700;letter-spacing:-.015em}
-.poster-plot .plot-switch {display:flex;align-items:center;height:26px;font-size:13px;color:#d0d2d3}
-.poster-plot .plot-switch button {width:44px;height:44px;color:#eee;font:24px/1 Arial}
-.poster-plot .plot-switch button:last-child {margin-right:-12px}
-.poster-plot .plot-switch button:is(:hover,:focus-visible) {color:white;background:#ffffff0b;border-radius:50%}
+.film-copy p {line-height:1.85;margin-top:12px;color:var(--muted)}
+.film-analysis {display:grid;grid-template-columns:1fr 1fr;gap:0 clamp(28px,6vw,76px)}
+.poster-plot {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;max-width:850px;margin:20px auto;font-variant-numeric:tabular-nums}
+.poster-plot figcaption {font-size:20px;font-weight:700}
+.poster-plot .plot-switch {display:flex;align-items:center;font-size:13px;gap:8px;color:var(--muted)}
+.poster-plot .plot-switch button {min-width:48px;min-height:44px;font-size:13px;color:var(--ink)}
+.poster-plot .plot-switch button:is(:hover,:focus-visible) {text-decoration:underline}
 .poster-plot .plot-axis,.poster-plot svg,.poster-plot output {grid-column:1 / -1}
 .poster-plot .plot-axis {
-  display:flex;justify-content:space-between;color:#c1c6c8;
+  display:flex;justify-content:space-between;color:var(--muted);
   border-top:1px solid var(--line);margin-top:14px;padding-top:14px;font-size:13px;
 }
 .poster-plot svg {display:block;width:100%;height:300px;overflow:visible}
-.poster-plot .plot-grid path {stroke:#515558;stroke-dasharray:3 4;fill:none}
+.poster-plot .plot-grid path {stroke:#d7d9da;stroke-dasharray:3 4;fill:none}
 .poster-plot .plot-grid path:first-child {stroke:#83898c;stroke-dasharray:none}
-.poster-plot .plot-grid text {font-size:11px;fill:#aeb4b8}
+.poster-plot .plot-grid text {font-size:11px;fill:#626668}
 .poster-plot circle {
   stroke:#d8ddde;stroke-opacity:.62;stroke-width:1;
   transform-box:fill-box;transform-origin:center;cursor:crosshair;
 }
-.poster-plot circle.inspected {stroke:white;stroke-width:2;stroke-opacity:1}
+.poster-plot circle.inspected {stroke:#222426;stroke-width:2;stroke-opacity:1}
 .poster-plot .plot-label {cursor:crosshair;outline:none}
 .poster-plot .plot-label path {stroke:#92999d;fill:none}
-.poster-plot .plot-label rect {fill:#222426}
-.poster-plot .plot-label text {font:12px ui-monospace,Consolas,monospace;fill:#f1f3f4;text-anchor:middle}
-.poster-plot .plot-label text:last-child {fill:#bdc4c7;font-size:11px}
-.poster-plot .plot-label.inspected rect {fill:#353a3c;stroke:#adb4b7}
+.poster-plot .plot-label rect {fill:white}
+.poster-plot .plot-label text {font:12px ui-monospace,Consolas,monospace;fill:#252729;text-anchor:middle}
+.poster-plot .plot-label text:last-child {fill:#565957;font-size:11px}
+.poster-plot .plot-label.inspected rect {fill:#eff0ee;stroke:#adb4b7}
 .poster-plot output,.poster-plot .plot-status {
-  grid-area:4 / 1 / 5 / -1;color:#bfc4c4;border-top:1px solid var(--line);margin-top:6px;
-  display:flex;align-items:center;min-height:44px;font-size:13px;background:#222426;
+  grid-area:4 / 1 / 5 / -1;color:var(--muted);border-top:1px solid var(--line);margin-top:6px;
+  display:flex;align-items:center;min-height:44px;font-size:13px;background:white;
 }
 .poster-plot .plot-status button {min-height:44px;padding-inline:10px;text-decoration:underline}
 @media (max-width:820px) {
@@ -275,7 +283,7 @@ footer p {font-size:12px;line-height:1.8}
 @media (hover:hover) and (pointer:fine) {
   a:not(.brand,.poster):hover,.entry button:hover {text-decoration:underline;text-underline-offset:4px}
   .pill:hover,.secondary:hover,.close:hover {background:#f3f4f2}
-  .film-page .pill:hover,.primary:hover:not(:disabled) {background:#3b4243}
+  .primary:hover:not(:disabled) {background:#3b4243}
   .film .poster-image {transition:transform 160ms ease}
   .film .poster:hover .poster-image {transform:scale(1.015)}
   .sample:hover b {text-decoration:underline;text-underline-offset:3px}
@@ -318,7 +326,7 @@ footer p {font-size:12px;line-height:1.8}
   .drop-empty .touch-tip {display:block}
 }
 @media (max-width:600px) {
-  .shell,#film-view {width:calc(100% - 32px)}
+  .shell {width:calc(100% - 32px)}
   main {padding-block:18px 40px}
   .mast-inner,.brand {gap:8px}
   .brand b {font-size:20px}
