@@ -441,7 +441,7 @@ function placeLab(nextMode) {
   $('#rematch-slot').hidden = !rematch;
   (rematch ? $('#rematch-slot') : $('#home-slot')).append(lab);
   $('#cancel').hidden = !rematch;
-  $('#lab-title').textContent = rematch ? '重新匹配' : '照片实验室';
+  $('#lab-title').textContent = rematch ? '再次匹配' : '照片实验室';
   $('#palette-heading').textContent = rematch ? '新照片五色' : '照片五色';
   $('#lab-help').textContent = rematch ? '选择新照片，确认后将生成一条新的匹配记录。' : '根据照片的五种主色和整体色调，找到配色相近的电影海报。';
   updateForm();
@@ -467,9 +467,11 @@ async function tossPhoto(src, task) {
   const height = Math.min(slot.clientHeight * .395, slot.clientWidth * .35 / ratio);
   const reach = Math.min(slot.clientWidth * .32, slot.clientHeight * .445);
   const perspective = 1.9 * slot.clientWidth;
-  const apexAt = .75;
-  const impactAt = 1.3;
-  const immersion = 1.5 - impactAt;
+  // Keep the original 750 : 550 : 200 phase split. Waves run on their own clock.
+  const duration = 1;
+  const apexAt = duration / 2;
+  const impactAt = duration * 13 / 15;
+  const immersion = duration - impactAt;
   const ascent = reach * apexAt / impactAt;
   const peak = height / 2 + ascent;
   const landingHeight = height * .46;
@@ -481,9 +483,9 @@ async function tossPhoto(src, task) {
     const fall = Math.min(1, Math.max(0, (elapsed - apexAt) / (impactAt - apexAt)));
     const descent = fall * fall * (3 - 2 * fall);
     const size = landingHeight + (height - landingHeight) * (1 - descent);
-    // Both half-turns meet at 60 degrees/sec, so the photo keeps turning at the apex.
+    // Match angular velocity at the apex independently of the flight duration.
     const upTurn = rise * (1.5 - .25 * rise - .25 * rise * rise);
-    const downTurn = descent + (impactAt - apexAt) / 3 * fall * (1 - fall) ** 2;
+    const downTurn = descent + (impactAt - apexAt) / (4 * apexAt) * fall * (1 - fall) ** 2;
     // Start the immersion at the incoming speed, then slow down in the liquid.
     const depth = Math.min(1, Math.max(0, time) / immersion);
     const speed = entrySpeed * immersion / landingHeight;
@@ -586,9 +588,9 @@ async function importPhoto(file) {
   }
 }
 
-function matchSummary(record) {
+function matchSummary(record, browsing = false) {
   if (record.demo) return '<p class="result-label">演示匹配结果</p>';
-  if (!record.limited) return '<p class="result-label">与你的照片配色最接近的电影</p>';
+  if (!record.limited) return '<p class="result-label">'+(browsing ? '按照片配色相似度排序' : '与你的照片配色最接近的电影')+'</p>';
   let detail = '以下海报仅供配色参考。';
   const hex = record.missingColor;
   if (/^#[0-9a-f]{6}$/i.test(hex)) {
@@ -598,26 +600,85 @@ function matchSummary(record) {
     const gap = mean(record.winner.profile.lightness)-mean(record.profile.lightness);
     if (Math.abs(gap) > .15) detail = '这张海报整体比照片更'+(gap>0?'亮':'暗')+'，仅供配色参考。';
   }
-  return '<div class="match-notice"><p>当前片库中暂无高度相似的海报</p><p>'+detail+'</p></div>';
+  const heading = browsing ? '这张海报与照片的配色相似度较低' : '当前片库中暂无高度相似的海报';
+  return '<div class="match-notice"><p>'+heading+'</p><p>'+detail+'</p></div>';
+}
+
+// Keep the original match snapshot intact. Each visit has one fixed photo ranking,
+// independent of the recommendations calculated from the currently shown poster.
+const matchOrders = new WeakMap();
+function matchOrder(record, ranked) {
+  if (!matchOrders.has(record)) {
+    const candidates = ranked || rankFilms(record.palette,catalog.movies,record.profile);
+    const first = {movie:record.winner,limited:record.limited,missingColor:record.missingColor};
+    matchOrders.set(record,[first,...candidates.filter(item=>String(item.movie.id)!==String(record.winner.id))]);
+  }
+  return matchOrders.get(record);
+}
+
+function similarPosters(movie) {
+  return closestFilms(movie.palette,catalog.movies.filter(item=>item.id!==movie.id),movie.profile).slice(0,5);
 }
 
 function drawResult(record, winnerImage) {
-  const movie = record.winner;
+  const order = matchOrder(record);
+  const index = Math.max(0,order.findIndex(entry=>entry.movie.id===history.state?.matchFilm));
+  const {movie,limited,missingColor} = order[index];
+  const recommendations = index ? similarPosters(movie) : record.recommendations;
+  const summary = index ? {...record,winner:movie,limited,missingColor,demo:false} : record;
   $('#save-status').textContent = record.sessionOnly ? '浏览器存储不可用，本次记录仅在当前页面保留。' : '';
   const posterClass = movie.wide ? 'hero-poster' : 'hero-poster portrait';
   $('#result-summary').innerHTML = '<div class="'+posterClass+'">'+posterLink(movie, 'poster',false,record.id)+'</div>'
-    + '<div class="result-body">'+matchSummary(record)+'<h1 tabindex="-1" id="result-name">'+escapeText(movie.title)+'</h1>'
+    + '<div class="result-body"><div class="result-intro">'+matchSummary(summary,index>0)+'</div><h1 tabindex="-1" id="result-name">'+escapeText(movie.title)+'</h1>'
     + '<p class="result-meta">'+movie.year+' <span>·</span> <a target="_blank" rel="noreferrer" href="'+escapeText(movie.awardUrl || 'https://www.oscars.org/oscars/ceremonies/'+movie.ceremony)+'">'+escapeText(movie.award)+' ↗</a></p>'
     + '<div class="comparison"><h3><img class="result-photo" src="'+escapeText(record.photo)+'" alt="匹配照片缩略图">照片五色</h3>'+swatches(record.palette,true)
     + '<h3>海报五色</h3>'+swatches(movie.palette,true)
     + '<p class="feedback" role="status">点击色块复制 HEX 色值</p></div>'
-    + '<div class="result-actions"><button id="rematch" class="secondary" aria-controls="rematch-slot" aria-expanded="false">重新匹配</button>'
-    + '<button id="download-poster" class="primary">下载海报</button></div><p class="download-status" role="status"></p></div>';
+    + '<div class="result-actions"><button id="rematch" class="secondary" aria-controls="rematch-slot" aria-expanded="false">再次匹配</button>'
+    + '<button id="download-poster" class="primary">下载海报</button>'
+    + '<button id="next-match" type="button" class="secondary" aria-label="查看下一部匹配电影" title="查看下一部匹配电影">'
+    + '<svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+    + '<path d="M3 12a9 9 0 0 1 15-6.7L21 8m0-5v5h-5M21 12a9 9 0 0 1-15 6.7L3 16m0 5v-5h5"/></svg></button>'
+    + '<span class="match-position">'+(index+1)+' / '+order.length+'</span></div><p class="match-status" role="status"></p>'
+    + '<p class="download-status" role="status"></p></div>';
+  const next = $('#next-match');
+  const status = $('.match-status');
+  const upcoming = order[index+1];
+  if (!upcoming) {
+    next.disabled = true;
+    next.title = '已看完全部匹配电影';
+    next.setAttribute('aria-label',next.title);
+    status.textContent = next.title;
+  }
+  next.onclick = async () => {
+    if (!upcoming || next.disabled || busy || importing) return;
+    next.disabled = true;
+    next.setAttribute('aria-busy','true');
+    status.textContent = '';
+    const task = generation;
+    const restoreFocus = document.activeElement === next;
+    try {
+      // Advance only after the exact ranked edition has loaded successfully.
+      const image = await preparedImage(upcoming.movie);
+      if (!next.isConnected || task !== generation || activeRecord !== record || $('#result-view').hidden) return;
+      history.replaceState({...history.state,matchFilm:upcoming.movie.id,resume:null},'');
+      resetCopy();
+      drawResult(record,image);
+      document.title = upcoming.movie.title+' · 匹配结果 · 电影色卡实验室';
+      $('#match-announcement').textContent = '第 '+(index+2)+' 部，共 '+order.length+' 部，'+upcoming.movie.title;
+      if (restoreFocus) ($('#next-match').disabled ? $('#result-name') : $('#next-match')).focus({preventScroll:true});
+    } catch {
+      if (next.isConnected) status.textContent = '下一部海报加载失败，请重试。';
+    } finally {
+      next.disabled = false;
+      next.removeAttribute('aria-busy');
+    }
+  };
   const download = $('#download-poster');
   download.disabled = movie.unavailable || !movie.poster;
   download.onclick = async () => {
     download.disabled = true;
-    const status = download.parentElement.nextElementSibling;
+    const status = $('.download-status');
     status.textContent = '';
     let objectURL;
     try {
@@ -643,10 +704,10 @@ function drawResult(record, winnerImage) {
       download.disabled = false;
     }
   };
-  $('#recommendations').innerHTML = record.recommendations.length
-    ? '<div class="film-grid">'+record.recommendations.map(item => filmCard(item,record.id)).join('')+'</div>'
+  $('#recommendations').innerHTML = recommendations.length
+    ? '<div class="film-grid">'+recommendations.map(item => filmCard(item,record.id)).join('')+'</div>'
     : '<p class="empty">当前片库暂无其他可推荐的海报。</p>';
-  if (record.unavailableTitles?.length) {
+  if (!index && record.unavailableTitles?.length) {
     const note = document.createElement('p');
     note.textContent = '无法恢复原海报或色卡：'+record.unavailableTitles.join('、');
     $('#recommendations').append(note);
@@ -655,7 +716,8 @@ function drawResult(record, winnerImage) {
   if (winnerImage) loadCard($('.hero-poster img'), null, winnerImage);
   else prepareCards($('#result-summary'));
   // Each recommendation can be displayed, archived and retried independently.
-  $('#recommendations').querySelectorAll('img[data-src]').forEach(img => loadCard(img, record));
+  $('#recommendations').querySelectorAll('img[data-src]').forEach(img => loadCard(img, index ? null : record));
+  $('#rematch').setAttribute('aria-expanded',String(mode==='rematch'));
   $('#rematch').onclick = () => {
     if (mode === 'rematch') { cancelRematch(); return; }
     placeLab('rematch');
@@ -891,11 +953,11 @@ function drawFilm() {
   content.innerHTML = '<header class="film-info"><p>'+escapeText(movie.originalTitle)+'</p>'+heading
     + '<p>'+escapeText(release)+(data.releaseRegion?'（'+escapeText(data.releaseRegion)+'）':'')+' · '+escapeText(movie.award || '获奖电影')+'</p></header>'
     + '<section class="poster-gallery" aria-label="海报展映"><div class="film-frame">'
-    + '<button class="poster-edge" data-step="-1" hidden><span>上一张</span></button>'
-    + '<button class="poster-edge" data-step="1" hidden><span>下一张</span></button></div>'
-    + '<div class="poster-dock"><button data-step="-1" hidden><img alt="" hidden><span>上一张</span></button>'
+    + '<button class="poster-edge" data-step="-1" aria-label="上一张海报" hidden></button>'
+    + '<button class="poster-edge" data-step="1" aria-label="下一张海报" hidden></button></div>'
+    + '<div class="poster-dock"><button data-step="-1" aria-label="上一张海报" hidden><img alt="" hidden></button>'
     + '<div class="poster-status" role="status"></div>'
-    + '<button data-step="1" hidden><img alt="" hidden><span>下一张</span></button></div></section>'
+    + '<button data-step="1" aria-label="下一张海报" hidden><img alt="" hidden></button></div></section>'
     + '<details class="color-details"><summary><span>海报五色</span><span class="analysis-action">查看色彩分析</span>'
     + '<span class="color-ribbon" aria-hidden="true"></span></summary>'
     + '<div class="film-colors" aria-label="海报五色色卡"></div><p class="feedback" role="status"></p>'
@@ -1082,7 +1144,7 @@ function drawRoute(focus = true, winnerImage) {
     if (!reuseView) drawResult(activeRecord, winnerImage);
     if (focus) $('#result-name').focus({preventScroll:true});
   }
-  document.title = (activeRecord ? activeRecord.winner.title+' · 匹配结果' : '同色银幕') + ' · 电影色卡实验室';
+  document.title = (activeRecord ? $('#result-name').textContent+' · 匹配结果' : '同色银幕') + ' · 电影色卡实验室';
   window.scrollTo(0,0);
   restoreOrigin(history.state?.resume);
   if (location.hash === '#library' && !history.state?.resume) {
@@ -1166,8 +1228,9 @@ async function commitMatch() {
   updateForm();
   const input = draft;
   const task = generation;
-  const [{movie:winner,distance,limited,missingColor}] = rankFilms(input.palette,catalog.movies,input.profile);
-  const recommendations = closestFilms(winner.palette, catalog.movies.filter(movie => movie.id !== winner.id),winner.profile).slice(0,5);
+  const ranked = rankFilms(input.palette,catalog.movies,input.profile);
+  const {movie:winner,distance,limited,missingColor} = ranked[0];
+  const recommendations = similarPosters(winner);
   let mainPoster, winnerImage;
   try {
     mainPoster = await snapshot(winner);
@@ -1184,6 +1247,7 @@ async function commitMatch() {
     created: Date.now(), ...input, distance, limited, missingColor,
     winner: mainPoster, recommendations, posterSchema: 2, demo: false
   };
+  matchOrder(record,ranked);
   busy = '正在保存…';
   updateForm();
   try { await recordStore.put(record); } catch { record.sessionOnly = true; }
