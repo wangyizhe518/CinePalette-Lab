@@ -36,9 +36,12 @@ async function fingerprint(blob) {
   return Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('');
 }
 async function measureBlob(blob, source) {
-  const palette = await readImage(blob,img=>dominantColors(samplePixels(img)));
+  const {palette,profile} = await readImage(blob,img=>{
+    const samples = samplePixels(img);
+    return {palette:dominantColors(samples), profile:colorProfile(samples)};
+  });
   if (palette.length !== 5) throw new Error('海报没有可见内容');
-  return {poster:await dataURL(blob), source, version:await fingerprint(blob), palette, paletteVersion:2};
+  return {poster:await dataURL(blob), source, version:await fingerprint(blob), palette, profile, paletteVersion:2};
 }
 async function getPoster(movie) {
   const res = await fetch('./image?path='+encodeURIComponent(movie.poster_path),{signal:AbortSignal.timeout(16000)});
@@ -194,7 +197,7 @@ async function repairRecord(record,legacyCache) {
   if (changed && !winner.unavailable) {
     const candidates = new Map(films.map(m=>[m.id,m]));
     for (const m of recommendations) candidates.set(m.id,m);
-    const ranked = closestFilms(winner.palette,[...candidates.values()].filter(m=>!m.unavailable && m.id!==winner.id)).slice(0,5);
+    const ranked = closestFilms(winner.palette,[...candidates.values()].filter(m=>!m.unavailable && m.id!==winner.id),winner.profile).slice(0,5);
     recommendations = await Promise.all(ranked.map(async m=>{
       try { return await snapshot(m); } catch { return {...m,poster:null,palette:[],unavailable:true}; }
     }));
@@ -202,7 +205,7 @@ async function repairRecord(record,legacyCache) {
   const repaired = {...record,winner,recommendations,posterSchema:2};
   if (changed) {
     repaired.originalResult = {winner:record.winner,recommendations:previous};
-    repaired.distance = winner.unavailable ? null : paletteDistance(record.palette,winner.palette);
+    repaired.distance = winner.unavailable ? null : scorePoster(matchInput(record.palette,record.profile),winner).distance;
     repaired.unavailableTitles = [winner].filter(m=>m.unavailable).map(m=>m.title);
     repaired.unavailableTitles.push(...missingRecommendations);
   }
@@ -211,7 +214,45 @@ async function repairRecord(record,legacyCache) {
 }
 
 
-function closestFilms(palette, movies) {
-  return movies.map(movie => ({movie, distance: paletteDistance(palette, movie.palette)}))
-    .sort((a,b) => a.distance - b.distance || a.movie.id - b.movie.id).map(entry => entry.movie);
+function matchInput(palette, profile) {
+  const photo = matchingColors(palette,profile || paletteProfile(palette));
+  photo.features = photoFeatures(photo);
+  return photo;
+}
+
+function scorePoster(photo, asset) {
+  const poster = matchingColors(asset.palette,asset.profile || paletteProfile(asset.palette));
+  const colors = paletteDistance(photo.colors,poster.colors);
+  if (!Number.isFinite(colors)) return {distance:Infinity,limited:true};
+  const {penalty,missingColor} = featureDeficit(photo.features,poster.tones);
+  const distance = colors + profileDistance(photo.profile,poster.profile) + penalty;
+  // Relative ranking always has a winner. Require absolute similarity too.
+  return {distance,limited:distance >= 32 || !!missingColor,missingColor};
+}
+
+function compareMatches(a,b) {
+  // Only show the fallback notice when no edition in the library qualifies.
+  return Number(a.limited) - Number(b.limited) || a.distance - b.distance;
+}
+
+// Keep the library at one card per film. Only the ranking step expands poster versions.
+function rankFilms(palette, movies, profile = paletteProfile(palette)) {
+  if (!profile) return [];
+  const photo = matchInput(palette,profile);
+  const results = [];
+  for (const movie of movies) {
+    const wide = bundledVersions.get(movie.id)?.filter(asset => asset.wide);
+    const candidates = wide?.length ? wide : [movie];
+    let best;
+    for (const asset of candidates) {
+      const score = scorePoster(photo,asset);
+      if (!best || compareMatches(score,best) < 0) best = {movie:{...movie,...asset},...score};
+    }
+    results.push(best);
+  }
+  return results.sort((a,b) => compareMatches(a,b) || a.movie.id - b.movie.id);
+}
+
+function closestFilms(palette, movies, profile) {
+  return rankFilms(palette,movies,profile).map(entry => entry.movie);
 }

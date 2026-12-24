@@ -91,8 +91,8 @@ async function main() {
     if ((await rl.question('确认添加？输入 Y 后回车：')).trim().toLowerCase() !== 'y') return;
     const img = await fetch('https://image.tmdb.org/t/p/w500' + movie.poster_path, {signal:AbortSignal.timeout(25000)});
     if (!img.ok) throw new Error('下载海报失败，状态码 ' + img.status);
-    const { jpeg, colors, fingerprint } = await imageAndColors(Buffer.from(await img.arrayBuffer()));
-    save({id, title, originalTitle:movie.original_title, year, award, awardUrl:url.href, posterPath:movie.poster_path, colors, fingerprint}, jpeg);
+    const { jpeg, colors, fingerprint, profile } = await imageAndColors(Buffer.from(await img.arrayBuffer()));
+    save({id, title, originalTitle:movie.original_title, year, award, awardUrl:url.href, posterPath:movie.poster_path, colors, fingerprint, profile}, jpeg);
     console.log('已保存影片、真实海报及五色。刷新网页即可看到。');
   } finally { rl.close(); }
 }

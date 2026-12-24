@@ -4,6 +4,7 @@ function bundledPoster(file, source, resource) {
   return {
     version: resource.fingerprint, source, poster: './posters/'+file+'?v='+resource.fingerprint,
     palette:resource.colors.map(([hex,weight])=>({hex,weight})), paletteVersion:2,
+    ...(resource.profile ? {profile:resource.profile} : {}),
     ...(resource.wide ? {wide:true,width:resource.width,height:resource.height} : {})
   };
 }

@@ -6,6 +6,7 @@
   "scripts": {
     "start": "node server.js",
     "verify:posters": "node tools/verify-posters.cjs",
+    "test:matching": "node --test tools/matching.test.cjs",
     "add-film": "node tools/add-film.cjs"
   },
   "devDependencies": { "sharp": "0.35.5" }

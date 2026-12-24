@@ -443,7 +443,7 @@ function placeLab(nextMode) {
   $('#cancel').hidden = !rematch;
   $('#lab-title').textContent = rematch ? '重新匹配' : '照片实验室';
   $('#palette-heading').textContent = rematch ? '新照片五色' : '照片五色';
-  $('#lab-help').textContent = rematch ? '选择新照片，确认后将生成一条新的匹配记录。' : '从一张照片的五种颜色，找到配色相近的电影海报。';
+  $('#lab-help').textContent = rematch ? '选择新照片，确认后将生成一条新的匹配记录。' : '根据照片的五种主色和整体色调，找到配色相近的电影海报。';
   updateForm();
 }
 
@@ -572,9 +572,10 @@ async function importPhoto(file) {
   let error = '';
   try {
     const photo = await readImage(file, image => {
-      const palette = dominantColors(samplePixels(image));
+      const samples = samplePixels(image);
+      const palette = dominantColors(samples);
       if (!palette.length) throw new Error('blank');
-      return {photo: thumbnail(image, 600), palette};
+      return {photo: thumbnail(image, 600), palette, profile:colorProfile(samples)};
     });
     if (task === generation) await tossPhoto(photo.photo,task);
     if (task === generation) draft = photo;
@@ -585,12 +586,27 @@ async function importPhoto(file) {
   }
 }
 
+function matchSummary(record) {
+  if (record.demo) return '<p class="result-label">演示匹配结果</p>';
+  if (!record.limited) return '<p class="result-label">与你的照片配色最接近的电影</p>';
+  let detail = '以下海报仅供配色参考。';
+  const hex = record.missingColor;
+  if (/^#[0-9a-f]{6}$/i.test(hex)) {
+    detail = '海报中接近 <i style="background:'+hex+'"></i> '+hex+' 的颜色较少。';
+  } else if (record.profile?.lightness && record.winner.profile?.lightness) {
+    const mean = bins => bins.reduce((sum,area,i)=>sum+i*area,0)/(bins.length-1);
+    const gap = mean(record.winner.profile.lightness)-mean(record.profile.lightness);
+    if (Math.abs(gap) > .15) detail = '这张海报整体比照片更'+(gap>0?'亮':'暗')+'，仅供配色参考。';
+  }
+  return '<div class="match-notice"><p>当前片库中暂无高度相似的海报</p><p>'+detail+'</p></div>';
+}
+
 function drawResult(record, winnerImage) {
   const movie = record.winner;
   $('#save-status').textContent = record.sessionOnly ? '浏览器存储不可用，本次记录仅在当前页面保留。' : '';
   const posterClass = movie.wide ? 'hero-poster' : 'hero-poster portrait';
   $('#result-summary').innerHTML = '<div class="'+posterClass+'">'+posterLink(movie, 'poster',false,record.id)+'</div>'
-    + '<div class="result-body"><p class="result-label">'+(record.demo ? '演示匹配结果' : '与你的照片配色最接近的电影')+'</p><h1 tabindex="-1" id="result-name">'+escapeText(movie.title)+'</h1>'
+    + '<div class="result-body">'+matchSummary(record)+'<h1 tabindex="-1" id="result-name">'+escapeText(movie.title)+'</h1>'
     + '<p class="result-meta">'+movie.year+' <span>·</span> <a target="_blank" rel="noreferrer" href="'+escapeText(movie.awardUrl || 'https://www.oscars.org/oscars/ceremonies/'+movie.ceremony)+'">'+escapeText(movie.award)+' ↗</a></p>'
     + '<div class="comparison"><h3><img class="result-photo" src="'+escapeText(record.photo)+'" alt="匹配照片缩略图">照片五色</h3>'+swatches(record.palette,true)
     + '<h3>海报五色</h3>'+swatches(movie.palette,true)
@@ -1150,8 +1166,8 @@ async function commitMatch() {
   updateForm();
   const input = draft;
   const task = generation;
-  const [winner] = closestFilms(input.palette, catalog.movies);
-  const recommendations = closestFilms(winner.palette, catalog.movies.filter(movie => movie.id !== winner.id)).slice(0,5);
+  const [{movie:winner,distance,limited,missingColor}] = rankFilms(input.palette,catalog.movies,input.profile);
+  const recommendations = closestFilms(winner.palette, catalog.movies.filter(movie => movie.id !== winner.id),winner.profile).slice(0,5);
   let mainPoster, winnerImage;
   try {
     mainPoster = await snapshot(winner);
@@ -1165,7 +1181,7 @@ async function commitMatch() {
   if (generation !== task) return;
   const record = {
     id: crypto.randomUUID ? crypto.randomUUID() : Date.now()+'-'+Math.random().toString(36).slice(2),
-    created: Date.now(), ...input, distance: paletteDistance(input.palette,winner.palette),
+    created: Date.now(), ...input, distance, limited, missingColor,
     winner: mainPoster, recommendations, posterSchema: 2, demo: false
   };
   busy = '正在保存…';
