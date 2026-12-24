@@ -114,7 +114,7 @@ async function proxyPoster(url, response) {
   }
 }
 
-const publicFiles = new Set(['/index.html', '/styles.css', '/app.js', '/poster-gallery.js', '/rating-data.js', '/palette.js', '/catalog.js', '/film-data.js', '/films.js', '/records.js', '/posters/tmdb.svg']);
+const publicFiles = new Set(['/index.html', '/styles.css', '/app.js', '/photo-water.js', '/poster-gallery.js', '/rating-data.js', '/palette.js', '/catalog.js', '/film-data.js', '/films.js', '/records.js', '/posters/tmdb.svg']);
 for (const name of ['gsap.min.js','Flip.min.js','lenis.min.js','three.min.js','vanta.fog.min.js',
   'OrbitControls.js','GLTFLoader.js','screen.glb','poster-particles.js']) {
   publicFiles.add('/motion-vendor/' + name);

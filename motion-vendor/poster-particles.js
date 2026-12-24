@@ -1,55 +1,63 @@
-// Subdivide the screen once, sharing the midpoint of adjacent triangles.
+// screen.glb stores the curved surface as 168 x 96 quads in row-major order.
+const screenColumns = 168;
+const screenRows = 96;
 let screenVertices;
 async function loadScreenVertices() {
   const gltf = await new THREE.GLTFLoader().loadAsync('./motion-vendor/screen.glb');
-  const vertices = [];
-  const point = new THREE.Vector3();
   gltf.scene.updateMatrixWorld(true);
-  gltf.scene.traverse(node => {
-    if (!node.isMesh) return;
-    const position = node.geometry.getAttribute('position');
-    const base = vertices.length;
-    for (let i=0; i<position.count; i++) {
-      point.fromBufferAttribute(position,i).applyMatrix4(node.matrixWorld);
-      vertices.push(point.x,point.y,point.z);
-    }
-    const indices = node.geometry.index.array;
-    const edges = new Set();
-    function midpoint(a,b) {
-      const key = Math.min(a,b)*position.count + Math.max(a,b);
-      if (edges.has(key)) return;
-      edges.add(key);
-      for (let axis=0; axis<3; axis++) {
-        vertices.push((vertices[base+3*a+axis]+vertices[base+3*b+axis])*.5);
-      }
-    }
-    for (let i=0; i<indices.length; i+=3) {
-      const a=indices[i], b=indices[i+1], c=indices[i+2];
-      midpoint(a,b);
-      midpoint(b,c);
-      midpoint(c,a);
-    }
-    node.geometry.dispose();
-    node.material.dispose();
-  });
-  if (!vertices.length) throw new Error('Empty screen geometry');
-  return new Float32Array(vertices);
+  const mesh = gltf.scene.getObjectByProperty('isMesh', true);
+  const position = mesh.geometry.getAttribute('position');
+  position.applyMatrix4(mesh.matrixWorld);
+  mesh.geometry.dispose();
+  mesh.material.dispose();
+  if (position.count !== (screenColumns+1)*(screenRows+1)) throw new Error('Unexpected screen grid');
+  return position.array;
 }
 
-// Each texel patch opens from its own particle's center once the point lands.
-// The screen mesh spans 168 x 96 quads before subdivision.
+// Interpolate the original surface in three dimensions for the chosen density.
+function sampleScreen(vertices, grid, steps) {
+  const samples = new Float32Array((grid.x+1)*(grid.y+1)*3);
+  const stride = (screenColumns+1)*3;
+  let offset = 0;
+  for (let y=0; y<=grid.y; y++) {
+    const row = Math.min(screenRows-1, Math.floor(y/steps));
+    const v = y/steps-row;
+    for (let x=0; x<=grid.x; x++) {
+      const col = Math.min(screenColumns-1, Math.floor(x/steps));
+      const u = x/steps-col;
+      const start = row*stride+col*3;
+      for (let i=start; i<start+3; i++) {
+        const top = vertices[i]*(1-u)+vertices[i+3]*u;
+        const bottom = vertices[i+stride]*(1-u)+vertices[i+stride+3]*u;
+        samples[offset++] = top*(1-v)+bottom*v;
+      }
+    }
+  }
+  return samples;
+}
+
+// Both passes use the same landing time so detail appears beneath each grain.
 const landingShader = `
-  const vec2 grid = vec2(336.0,192.0);
+  uniform vec2 uGrid;
   float hash(vec2 p) {
     vec3 q = fract(vec3(p.xyx)*vec3(.1031,.1030,.0973));
     q += dot(q,q.yzx+33.33);
     return fract((q.x+q.y)*q.z);
   }
-  // Spread individual landings from 0.76s to 1.82s. The last patch needs 0.18s.
-  float landingTime(vec2 cell) { return .38 + .53*hash(cell+7.2); }
+  float firstArrival(vec2 cell) {
+    vec2 p = cell/uGrid*2.0-1.0;
+    float edge = smoothstep(.68,1.0,max(abs(p.x),abs(p.y)));
+    float wave = .5 + .25*sin(8.0*p.x+4.0*p.y) + .25*sin(9.0*p.y-3.0*p.x);
+    return .31 + .10*wave + .12*edge;
+  }
+  float landingTime(vec2 cell) {
+    return firstArrival(cell) + .36*hash(cell+7.2);
+  }
 `;
 
-function createScreenPoints(vertices, poster) {
+function createScreenPoints(surface, poster, steps) {
+  const grid = new THREE.Vector2(screenColumns*steps,screenRows*steps);
+  const vertices = sampleScreen(surface,grid,steps);
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position',new THREE.BufferAttribute(vertices,3));
   const data = poster.getContext('2d').getImageData(0,0,poster.width,poster.height).data;
@@ -68,48 +76,73 @@ function createScreenPoints(vertices, poster) {
     vertexColors: true,
     uniforms: {
       uTime:{value:0}, uProgress:{value:0},
-      uSize:{value:1}, uScreen:{value:new THREE.Vector2(1,1)}
+      uSize:{value:1}, uScreen:{value:new THREE.Vector2(1,1)}, uGrid:{value:grid}
     },
     vertexShader: `
       uniform float uTime, uProgress, uSize;
       uniform vec2 uScreen;
       varying vec3 vColor;
-      varying float vOpacity;
+      varying float vOpacity, vBlur;
       ${landingShader}
       void main() {
-        vec2 cell = floor((position.xy*.5+.5)*grid+.5);
+        vec2 cell = floor((position.xy*.5+.5)*uGrid+.5);
         float seed = hash(cell);
-        // A diffuse cloud around 75% of the half-viewport, with no hard rim.
+        float depth = hash(cell+31.2);
+        float startZ = mix(-3.6,2.95,depth*depth);
+        vec2 aperture = 1.0/vec2(projectionMatrix[0][0],projectionMatrix[1][1]);
+        float distanceToPoster = -modelViewMatrix[3].z;
+        // Distribute seeds through a volume, compensating for the camera frustum
+        // so every depth starts near the same diffuse band on the screen.
         float angle = 6.2831853*hash(cell.yx+1.7);
+        float bend = sin(3.0*angle+startZ*.83);
+        angle += .17*bend + .11*sin(5.0*angle-startZ);
         vec2 direction = vec2(cos(angle),sin(angle));
         float spread = hash(cell+3.1)+hash(cell.yx+8.6)+hash(cell+15.4)-1.5;
-        float radius = .75 + .51*spread + .09*sin(angle*3.0+.7) + .05*cos(angle*7.0);
-        vec2 origin = direction*radius;
-        float delay = seed*.09;
+        float radius = .74 + .50*spread + .09*bend;
+        vec2 origin = direction*radius + position.xy*.13;
+        vec3 start = vec3(origin*aperture*(distanceToPoster-startZ),startZ);
+        vec3 target = vec3(position.xy*uScreen,0.0);
         float end = landingTime(cell);
+        // Foreground specks cross the focal plane later than the main cloud.
+        float foreground = smoothstep(.86,.98,depth);
+        float delay = seed*.075 + foreground*end*(.12+.22*seed);
         float flight = clamp((uProgress-delay)/(end-delay),0.0,1.0);
-        float arrival = 1.0-pow(1.0-flight,1.85);
-        vec4 clip = projectionMatrix*modelViewMatrix*vec4(position.xy*uScreen,0.0,1.0);
-        clip.xy = mix(origin*clip.w,clip.xy,arrival);
-        float phase = seed*18.0 + uTime*(1.6+seed);
-        vec2 drift = vec2(sin(phase),cos(phase*1.3));
-        float floating = 1.0-smoothstep(.88,1.0,arrival);
-        clip.xy += drift*(.009+.045*(1.0-arrival))*floating*projectionMatrix[1][1];
-        gl_Position = clip;
-        gl_PointSize = uSize*(.68+.54*seed)*mix(.7,1.0,arrival);
-        // Retire the glow as its patch fills in, including spill outside the frame.
-        float remainingGlow = 1.0-smoothstep(end+.05,end+.09,uProgress);
-        vColor = color;
+        float arrival = mix(1.0-pow(1.0-flight,2.15),smoothstep(0.0,1.0,flight),foreground);
+        float arc = 4.0*arrival*(1.0-arrival);
+        vec3 point = mix(start,target,arrival);
+        // Adjacent streams bend together. Parallax comes from the Z excursion
+        // and perspective projection, while the camera and final pose stay fixed.
+        vec2 tangent = vec2(-direction.y,direction.x);
+        point.xy += arc*(tangent*(.44*bend+.18*(seed-.5)) + vec2(.095,-.032)*startZ);
+        point.z += arc*(position.z + .52*sin(angle*2.0+startZ));
+        float phase = seed*28.0+uTime*(1.9+depth);
+        vec3 drift = vec3(sin(phase),cos(phase*1.37),sin(phase*.8));
+        point += drift*vec3(.052,.052,.22)*(1.0-flight);
+        gl_Position = projectionMatrix*modelViewMatrix*vec4(point,1.0);
+
+        float perspective = distanceToPoster/gl_Position.w;
+        float focus = 1.0-smoothstep(0.0,2.9,abs(point.z));
+        vBlur = smoothstep(1.4,2.9,point.z);
+        // Keep a soft footprint on low-DPI displays as distant grains cross pixels.
+        float size = uSize*(.76+.46*seed)*perspective;
+        gl_PointSize = max(2.8,size*(1.0+.16*vBlur));
+        float coverage = min(1.0,size/2.8);
+        float remainingGlow = 1.0-smoothstep(end+.03,end+.11,uProgress);
+        float brightness = mix(.72,1.0,focus) * mix(.82,1.0,depth);
+        // Preserve hue in the shadows and reserve headroom for overlapping grains.
+        float peak = max(max(color.r,color.g),color.b);
+        vColor = color*brightness*coverage*inversesqrt(.09+1.32*peak);
         vOpacity = mix(.70,1.0,arrival)*remainingGlow;
       }`,
     fragmentShader: `
       varying vec3 vColor;
-      varying float vOpacity;
+      varying float vOpacity, vBlur;
       void main(){
         vec2 uv = gl_PointCoord*2.0-1.0;
         float r2 = dot(uv,uv);
-        float glow = (.85*exp(-9.0*r2)+.32*exp(-3.6*r2))*(1.0-smoothstep(.6,1.0,r2));
-        gl_FragColor = vec4(vColor,min(glow,1.0)*vOpacity);
+        float core = exp(-mix(11.0,5.0,vBlur)*r2);
+        float glow = (.87*core+.13*exp(-4.0*r2))*(1.0-smoothstep(.58,1.0,r2));
+        gl_FragColor = vec4(vColor,glow*vOpacity*(1.0-.65*vBlur));
       }`
   });
   const points = new THREE.Points(geometry,material);
@@ -123,7 +156,7 @@ function createPosterLayer(poster, uniforms) {
   texture.generateMipmaps = false;
   const material = new THREE.ShaderMaterial({
     transparent:true, depthTest:false, depthWrite:false,
-    uniforms:{uPoster:{value:texture},uProgress:uniforms.uProgress,uScreen:uniforms.uScreen},
+    uniforms:{uPoster:{value:texture},uProgress:uniforms.uProgress,uScreen:uniforms.uScreen,uGrid:uniforms.uGrid},
     vertexShader:`
       uniform vec2 uScreen;
       varying vec2 vUv;
@@ -137,11 +170,21 @@ function createPosterLayer(poster, uniforms) {
       varying vec2 vUv;
       ${landingShader}
       void main() {
-        vec2 cell = floor(vUv*grid+.5);
-        float radius = length(vUv*grid-cell);
-        float start = landingTime(cell) + .055*radius;
-        float detail = smoothstep(start,start+.05,uProgress);
-        gl_FragColor = vec4(texture2D(uPoster,vUv).rgb, detail);
+        vec2 cell = floor(vUv*uGrid+.5);
+        float radius = length(vUv*uGrid-cell);
+        float start = landingTime(cell) + .04*radius;
+        float detail = smoothstep(start-.025,start+.08,uProgress);
+        // Light from adjacent grains fills the gaps before sharp detail arrives.
+        float first = firstArrival(cell);
+        float coverage = smoothstep(first,first+.42,uProgress);
+        vec2 blur = vec2(2.5,2.5)/uGrid;
+        vec3 diffused = .25*(texture2D(uPoster,vUv+blur).rgb +
+                             texture2D(uPoster,vUv-blur).rgb +
+                             texture2D(uPoster,vUv+vec2(blur.x,-blur.y)).rgb +
+                             texture2D(uPoster,vUv+vec2(-blur.x,blur.y)).rgb);
+        vec3 sharp = texture2D(uPoster,vUv).rgb;
+        float opacity = mix(coverage,detail,.4-.3*coverage);
+        gl_FragColor = vec4(mix(diffused,sharp,detail),opacity);
       }`
   });
   const layer = new THREE.Mesh(new THREE.PlaneGeometry(2,2),material);
@@ -150,16 +193,13 @@ function createPosterLayer(poster, uniforms) {
 }
 
 async function renderPosterParticles(dialog,image,signal) {
-  const ratio = image.naturalWidth>image.naturalHeight ? image.naturalWidth/image.naturalHeight : 16/9;
+  const ratio = image.naturalWidth / image.naturalHeight;
   const poster = document.createElement('canvas');
   poster.className = 'resolved-poster';
-  poster.width = Math.min(1600,Math.round(image.naturalHeight*ratio));
+  poster.width = Math.min(1600,image.naturalWidth);
   poster.height = Math.round(poster.width/ratio);
   const ctx = poster.getContext('2d');
-  ctx.fillStyle = '#000';
-  ctx.fillRect(0,0,poster.width,poster.height);
-  const imageWidth = poster.height*image.naturalWidth/image.naturalHeight;
-  ctx.drawImage(image,(poster.width-imageWidth)/2,0,imageWidth,poster.height);
+  ctx.drawImage(image,0,0,poster.width,poster.height);
   dialog.append(poster);
   let renderer, controls, points, layer;
   let scene, camera;
@@ -178,7 +218,8 @@ async function renderPosterParticles(dialog,image,signal) {
     dialog.prepend(renderer.domElement);
     controls = new THREE.OrbitControls(camera, renderer.domElement);
     controls.enabled = false;
-    points = createScreenPoints(vertices,poster);
+    const steps = Math.min(dialog.clientWidth,dialog.clientHeight*ratio) < 640 ? 2 : 3;
+    points = createScreenPoints(vertices,poster,steps);
     layer = createPosterLayer(poster,points.material.uniforms);
     scene.add(points,layer);
     renderer.compile(scene,camera);
@@ -204,7 +245,7 @@ async function renderPosterParticles(dialog,image,signal) {
     const halfWidth = width/h*4*Math.tan(Math.PI/8);
     const uniforms=points.material.uniforms;
     uniforms.uScreen.value.set(halfWidth,halfWidth/ratio);
-    uniforms.uSize.value=Math.max(2.3,width/158)*renderer.getPixelRatio();
+    uniforms.uSize.value=Math.max(1.95,width/260)*renderer.getPixelRatio();
   }
   resize();
   window.addEventListener('resize',resize,{signal});

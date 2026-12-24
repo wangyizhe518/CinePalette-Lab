@@ -194,11 +194,11 @@ const cardObserver = new IntersectionObserver(entries=>{
   }
 },{rootMargin:'300px'});
 
-async function loadCard(placeholder, record) {
+async function loadCard(placeholder, record, prepared) {
   const link = placeholder.parentElement;
   if (!link) return;
   try {
-    const img = await preparedImage({version:placeholder.dataset.version,poster:placeholder.dataset.src});
+    const img = prepared || await preparedImage({version:placeholder.dataset.version,poster:placeholder.dataset.src});
     img.alt = placeholder.alt;
     img.className = 'poster-image';
     placeholder.replaceWith(img);
@@ -460,34 +460,107 @@ async function tossPhoto(src, task) {
   card.alt = '';
   card.className = 'toss-photo';
   await card.decode();
-  if (task !== generation) return;
+  if (task !== generation || reduceMotion.matches || !slot.clientWidth) return;
   const effect = new AbortController();
   tossEffect = effect;
-  const rings = document.createElement('div');
-  rings.className = 'impact-rings';
-  rings.setAttribute('aria-hidden','true');
-  rings.innerHTML = '<i></i><i></i><i></i>';
-  const cleanup = () => {
-    card.remove(); rings.remove(); slot.classList.remove('tossing');
-    if (tossEffect === effect) tossEffect = null;
-  };
+  const ratio = card.naturalWidth / card.naturalHeight;
+  const height = Math.min(slot.clientHeight * .395, slot.clientWidth * .35 / ratio);
+  const reach = Math.min(slot.clientWidth * .32, slot.clientHeight * .445);
+  const perspective = 1.9 * slot.clientWidth;
+  const apexAt = .75;
+  const impactAt = 1.3;
+  const immersion = 1.5 - impactAt;
+  const ascent = reach * apexAt / impactAt;
+  const peak = height / 2 + ascent;
+  const landingHeight = height * .46;
+  const fallDistance = peak - landingHeight / 2;
+  const entrySpeed = 2.35 * fallDistance / (impactAt - apexAt);
+
+  function poseAt(elapsed, time) {
+    const rise = Math.min(1, elapsed / apexAt);
+    const fall = Math.min(1, Math.max(0, (elapsed - apexAt) / (impactAt - apexAt)));
+    const descent = fall * fall * (3 - 2 * fall);
+    const size = landingHeight + (height - landingHeight) * (1 - descent);
+    // Both half-turns meet at 60 degrees/sec, so the photo keeps turning at the apex.
+    const upTurn = rise * (1.5 - .25 * rise - .25 * rise * rise);
+    const downTurn = descent + (impactAt - apexAt) / 3 * fall * (1 - fall) ** 2;
+    // Start the immersion at the incoming speed, then slow down in the liquid.
+    const depth = Math.min(1, Math.max(0, time) / immersion);
+    const speed = entrySpeed * immersion / landingHeight;
+    const sink = depth * speed / (1 + depth * (speed - 1));
+    return {
+      x: -reach * (1 - Math.min(elapsed / impactAt, 1)) ** 2,
+      // Equal launch velocities give a 45° trajectory. The fall gathers speed after the apex.
+      y: landingHeight * (.5 - sink) + fallDistance * (1 - fall ** 2.35)
+        - ascent * (1 - rise) ** 2,
+      angle: Math.PI * (upTurn + downTurn),
+      width: size * ratio,
+      height: size,
+      sink
+    };
+  }
+  let surface;
+  try {
+    surface = createPhotoWater(slot, card);
+  } catch {
+    // The photograph can complete its flight without WebGL.
+  }
   slot.append(card);
   slot.classList.add('tossing');
-  const reach = Math.min(150,slot.clientWidth*.32);
-  const frames = Array.from({length:41}, (_,i) => {
-    const t = i/40;
-    // Forward travel eases towards the slot. Initial screen-space slope is -1.
-    const dx = -reach*(1-t)*(1-t)*(1-t);
-    const dy = -3*reach*t*(1-t);
-    return {transform:'translate(-50%,-50%) translate('+dx+'px,'+dy+'px) perspective(650px) rotateX('+(-360*t)+'deg) scale('+(1+.3*Math.sin(Math.PI*t)-.64*t*t)+')'};
+  return new Promise(resolve => {
+    let frame, start;
+    let touched = false;
+    function finish() {
+      cancelAnimationFrame(frame);
+      surface?.dispose();
+      card.remove();
+      slot.classList.remove('tossing', 'settling');
+      slot.style.removeProperty('--photo-reveal');
+      if (tossEffect === effect) tossEffect = null;
+      resolve();
+    }
+    function tick() {
+      // A frame timestamp may predate texture upload on the first draw.
+      const now = performance.now();
+      start ??= now;
+      const elapsed = (now - start) / 1000;
+      let time = elapsed - impactAt;
+      if (time >= (surface?.duration ?? immersion + .36)) return effect.abort();
+      if (!touched && time >= 0) {
+        touched = true;
+        time = 0;
+      }
+      const pose = poseAt(elapsed, time);
+      const progress = Math.min(1, Math.max(0, (time - immersion) / .36));
+      const reveal = progress * progress * (3 - 2 * progress);
+      // The card tumbles in 3D above a separate, face-on water surface.
+      if (time < immersion) {
+        card.style.width = pose.width + 'px';
+        card.style.transform = `translate(-50%,-50%) translate(${pose.x}px,${-pose.y}px) perspective(${perspective}px) rotateX(${-pose.angle}rad)`;
+        if (pose.sink > 0) card.style.clipPath = `inset(0 0 ${pose.sink * 100}% 0)`;
+      } else if (card.isConnected) {
+        card.remove();
+      }
+      if (surface) {
+        try {
+          surface.draw(time, pose, reveal);
+        } catch {
+          // A renderer failure must still let the decoded photo reach the form.
+          return effect.abort();
+        }
+      }
+      // Enable matching while the trailing wave is still travelling outward.
+      if (time >= immersion) {
+        slot.style.setProperty('--photo-reveal', reveal);
+        if (slot.classList.replace('tossing','settling')) resolve();
+      }
+      frame = requestAnimationFrame(tick);
+    }
+    effect.signal.addEventListener('abort', finish, {once:true});
+    reduceMotion.addEventListener('change', clearToss, {signal:effect.signal});
+    surface?.canvas.addEventListener('webglcontextlost', clearToss, {signal:effect.signal});
+    frame = requestAnimationFrame(tick);
   });
-  const flight = card.animate(frames,{duration:880,fill:'forwards'});
-  effect.signal.addEventListener('abort',()=>{flight.cancel();cleanup();},{once:true});
-  try { await flight.finished; } catch { return; }
-  if (task !== generation) { cleanup(); return; }
-  slot.append(rings);
-  flight.cancel(); card.remove(); slot.classList.remove('tossing');
-  rings.lastElementChild.addEventListener('animationend',cleanup,{once:true});
 }
 
 async function importPhoto(file) {
@@ -512,7 +585,7 @@ async function importPhoto(file) {
   }
 }
 
-function drawResult(record) {
+function drawResult(record, winnerImage) {
   const movie = record.winner;
   $('#save-status').textContent = record.sessionOnly ? '浏览器存储不可用，本次记录仅在当前页面保留。' : '';
   const posterClass = movie.wide ? 'hero-poster' : 'hero-poster portrait';
@@ -563,7 +636,8 @@ function drawResult(record) {
     $('#recommendations').append(note);
   }
   enableTilt($('.hero-poster a'));
-  prepareCards($('#result-summary'));
+  if (winnerImage) loadCard($('.hero-poster img'), null, winnerImage);
+  else prepareCards($('#result-summary'));
   // Each recommendation can be displayed, archived and retried independently.
   $('#recommendations').querySelectorAll('img[data-src]').forEach(img => loadCard(img, record));
   $('#rematch').onclick = () => {
@@ -947,8 +1021,7 @@ function flyPoster(snapshot, destination, expanding) {
   destination.animate([{opacity:0},{opacity:0,offset:.25},{opacity:1}],{duration});
 }
 
-function drawRoute(focus = true, premiered = false) {
-  posterIntent++;
+function drawRoute(focus = true, winnerImage) {
   clearToss();
   cancelPremiere?.();
   resetCopy();
@@ -961,7 +1034,9 @@ function drawRoute(focus = true, premiered = false) {
   const detail = location.hash.startsWith('#film/');
   const wasDetail = !$('#film-view').hidden;
   const origin = detail ? history.state?.origin : history.state?.resume?.selector;
-  const snapshot = !premiered && detail !== wasDetail && capturePoster(wasDetail ? $('.film-image') : origin && $(origin));
+  const source = wasDetail ? $('.film-image') : origin && $(origin);
+  // Library thumbnails are portraits, while their detail links open wide artwork.
+  const snapshot = detail !== wasDetail && !source?.closest('#library') && capturePoster(source);
   if ($('#history').open) dismissDrawer();
   document.body.classList.toggle('film-page', detail);
   $('#film-view').hidden = !detail;
@@ -973,7 +1048,7 @@ function drawRoute(focus = true, premiered = false) {
     window.scrollTo(0,0);
     $('#film-name').focus({preventScroll:true});
     restoreOrigin(history.state?.resume);
-    if (!premiered && !wasDetail && origin) flyPoster(snapshot,$('.film-image'),true);
+    if (!wasDetail && origin) flyPoster(snapshot,$('.film-image'),true);
     return;
   }
   const previousRecord = activeRecord;
@@ -988,7 +1063,7 @@ function drawRoute(focus = true, premiered = false) {
   const reuseView = wasDetail && previousRecord === activeRecord;
   if (!reuseView) placeLab(activeRecord ? 'closed' : 'home');
   if (activeRecord) {
-    if (!reuseView) drawResult(activeRecord);
+    if (!reuseView) drawResult(activeRecord, winnerImage);
     if (focus) $('#result-name').focus({preventScroll:true});
   }
   document.title = (activeRecord ? activeRecord.winner.title+' · 匹配结果' : '同色银幕') + ' · 电影色卡实验室';
@@ -1001,7 +1076,6 @@ function drawRoute(focus = true, premiered = false) {
 }
 
 let cancelPremiere;
-let posterIntent = 0;
 function playPosterPremiere(image, title) {
   const dialog = document.createElement('dialog');
   dialog.className = 'poster-premiere';
@@ -1010,22 +1084,22 @@ function playPosterPremiere(image, title) {
   dialog.showModal();
   return new Promise(resolve => {
     const lifecycle = new AbortController();
-    function finish(proceed) {
+    function finish() {
       if (lifecycle.signal.aborted) return;
       lifecycle.abort();
       dialog.close();
       dialog.remove();
       cancelPremiere = null;
-      resolve(proceed);
+      resolve();
     }
-    cancelPremiere = () => finish(false);
-    dialog.oncancel = event => { event.preventDefault(); finish(false); };
-    reduceMotion.addEventListener('change', () => finish(true), {signal:lifecycle.signal});
-    renderPosterParticles(dialog, image, lifecycle.signal).then(() => finish(true), () => finish(true));
+    cancelPremiere = finish;
+    dialog.oncancel = event => { event.preventDefault(); finish(); };
+    reduceMotion.addEventListener('change', finish, {signal:lifecycle.signal});
+    renderPosterParticles(dialog, image, lifecycle.signal).then(finish, finish);
   });
 }
 // Save small navigation fields in the source history entry, never in a match snapshot.
-document.addEventListener('click', async event => {
+document.addEventListener('click', event => {
   const link = event.target.closest('a[data-film], #film-back');
   if (!link || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
   if (link.id === 'film-back') {
@@ -1042,43 +1116,17 @@ document.addEventListener('click', async event => {
     +' a[href="'+CSS.escape(link.hash)+'"]'+(link.dataset.copy ? '[data-copy="'+link.dataset.copy+'"]' : '');
   const resume = {selector, year:galleryYear, libraryQuery:$('#library-search').value, scroll:window.scrollY, drawer,
     query:$('#search').value, drawerScroll:$('#history-list').scrollTop};
-  let premiered = false;
-  let targetHash = link.hash;
-  let image = link.querySelector('img');
-  if (section==='library' && image && !reduceMotion.matches) {
-    const intent = ++posterIntent;
-    try {
-      const id=Number(link.closest('.film').dataset.id);
-      const versions=bundledVersions.get(id) || [];
-      const movie=catalog.movies.find(item=>item.id===id);
-      const asset=(movie?.wide && movie.version===decodeURIComponent(link.hash.split('/')[2]) ? movie : null)
-        || versions.find(a=>a.wide);
-      if (asset) {
-        image=await preparedImage(asset);
-        targetHash=filmHash({id,version:asset.version});
-        image.alt=link.getAttribute('aria-label');
-      } else if (!image.naturalWidth && image.dataset.src) {
-        image = await preparedImage({poster:image.dataset.src,version:image.dataset.version});
-      }
-      if (intent !== posterIntent || !link.isConnected) return;
-      if (!await playPosterPremiere(image,image.alt)) return;
-      premiered=true;
-    } catch {
-      if (intent !== posterIntent || !link.isConnected) return;
-      // Navigate directly if decoding or pixel sampling is unavailable.
-    }
-  }
   history.replaceState({...history.state, resume}, '');
-  history.pushState({fromLabel:labels[section], fromHash:location.hash || '#home',origin:selector}, '', targetHash);
-  drawRoute(true,premiered);
+  history.pushState({fromLabel:labels[section], fromHash:location.hash || '#home',origin:selector}, '', link.hash);
+  drawRoute();
 });
 
-function openRecord(id) {
+function openRecord(id, winnerImage) {
   if ($('#history').open) dismissDrawer();
   const hash = '#match/'+id;
   if (activeRecord) history.replaceState({},'',hash);
   else history.pushState({},'',hash);
-  drawRoute();
+  drawRoute(true, winnerImage);
 }
 
 async function archiveRecommendation(record, version) {
@@ -1104,9 +1152,10 @@ async function commitMatch() {
   const task = generation;
   const [winner] = closestFilms(input.palette, catalog.movies);
   const recommendations = closestFilms(winner.palette, catalog.movies.filter(movie => movie.id !== winner.id)).slice(0,5);
-  let mainPoster;
+  let mainPoster, winnerImage;
   try {
     mainPoster = await snapshot(winner);
+    winnerImage = await preparedImage(mainPoster);
   } catch {
     if (generation !== task) return;
     busy = '';
@@ -1123,7 +1172,9 @@ async function commitMatch() {
   updateForm();
   try { await recordStore.put(record); } catch { record.sessionOnly = true; }
   records.unshift(record);
-  if (generation === task) openRecord(record.id);
+  if (generation !== task) return;
+  if (!reduceMotion.matches) await playPosterPremiere(winnerImage, record.winner.title);
+  if (generation === task) openRecord(record.id, winnerImage);
 }
 
 function drawHistory() {

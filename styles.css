@@ -439,14 +439,13 @@ footer p {font-size:12px;line-height:1.8}
 .lab .prints img {border:2px solid #dedede;border-bottom-width:5px;box-shadow:0 4px 14px #0009}
 .lab .drop-empty span {margin-bottom:9px}
 #photo-status {margin-top:5px}
-.drop.tossing :is(.drop-empty,#pick,#preview) {opacity:.1}
-.toss-photo,.impact-rings {position:absolute;left:50%;top:68%;pointer-events:none;z-index:4}
-.toss-photo {width:clamp(90px,34%,175px);height:47%;object-fit:contain;background:#151515;padding:3px;border:1px solid #888;border-radius:5px;box-shadow:0 10px 18px #0009}
-.impact-rings {width:82%;aspect-ratio:1;transform:translate(-50%,-50%) perspective(700px) rotateX(69deg)}
-.impact-rings i {position:absolute;inset:0;border:2px solid #e6eef1;border-radius:50%;animation:impact-wave 720ms ease-out both}
-.impact-rings i:nth-child(2) {animation-delay:90ms}
-.impact-rings i:nth-child(3) {animation-delay:180ms}
-@keyframes impact-wave {from {transform:scale(.05);opacity:.84} to {transform:scale(1);opacity:0}}
+.drop.tossing :is(.drop-empty,#pick,#preview) {opacity:0;transition:opacity .14s ease-out}
+.photo-water,.toss-photo {position:absolute;pointer-events:none;z-index:4}
+.photo-water {inset:1px;width:calc(100% - 2px);height:calc(100% - 2px);border-radius:17px;z-index:3}
+.photo-area #photo-status {position:relative;z-index:5}
+.toss-photo {left:50%;top:63%;height:auto}
+.drop.settling :is(#preview,#pick) {opacity:var(--photo-reveal)}
+.drop.settling #pick {z-index:5}
 :root:has(#home-view:not([hidden])),#library,#home-view>.section-head,.decade {background:#000}
 main:has(#home-view:not([hidden])) {padding-top:14px}
 #home-view>.section-head {
