@@ -239,7 +239,11 @@ function posterLink(movie, className, lazy = false, recordId, artwork = movie) {
 function filmCard(movie,recordId) {
   const portrait = !recordId && bundledVersions.get(movie.id)?.[0];
   const artwork = portrait ? {...portrait,title:movie.title} : movie;
-  return '<article class="film" data-id="'+escapeText(movie.id)+'">'+posterLink(movie, 'poster', true,recordId,artwork)+'<div class="film-title"><h4>'+escapeText(movie.title)+'</h4><time>'+movie.year+'</time></div>'+swatches(artwork.palette)+'</article>';
+  const link = posterLink(movie, 'poster', true,recordId,artwork);
+  const caption = '<div class="film-title"><h4>'+escapeText(movie.title)+'</h4><time>'+movie.year+'</time></div>';
+  const strip = swatches(artwork.palette);
+  const content = recordId ? link+caption+strip : '<div class="wall-face">'+link+strip+'</div>'+caption;
+  return '<article class="film" data-id="'+escapeText(movie.id)+'">'+content+'</article>';
 }
 
 function groupedGrid(list) {
@@ -257,17 +261,6 @@ function groupedGrid(list) {
 
 let disposeWall = () => {};
 let wallPaused = false;
-
-// Project each moving poster onto the curved wall.
-// Near the sides the surface rises and grows slightly taller. Verticals stay upright.
-function roomSurface(width) {
-  const drop = Math.min(42, width * .036);
-  const perspective = Math.min(.055, width / 18000);
-  return function project(x) {
-    const u = Math.max(-1, Math.min(1, 2*x/width - 1));
-    return {top:drop*(1-u*u), scale:1 + perspective*u*u};
-  };
-}
 
 // Change the reflection on the pane without moving the type or the controls.
 lab.addEventListener('pointermove', event => {
@@ -293,20 +286,23 @@ function mountWall(library, searching) {
     wake();
   };
 
-  function curve(row) {
-    const {node,cards,step,width} = row;
+  function orientPosters(row) {
+    const {node,faces,step,width,cardWidth} = row;
     if (!step) return;
     const left = node.scrollLeft;
+    if (left === row.lastLeft) return;
+    row.lastLeft = left;
     const start = Math.max(0,Math.floor(left/step)-1);
-    const end = Math.min(cards.length,Math.ceil((left+width)/step)+1);
+    const end = Math.min(faces.length,Math.ceil((left+width)/step)+1);
+    const distance = 6 * cardWidth;
     for (let i=start; i<end; i++) {
-      const x = i*step-left;
-      const a = row.project(x), b = row.project(x+row.cardWidth);
-      // Keep the sides upright while mapping both edges onto the glass profile.
-      const w = a.scale/b.scale;
-      const slope = (b.top*w-a.top)/row.cardWidth;
-      cards[i].style.transform = 'matrix3d('+w+','+slope+',0,'+((w-1)/row.cardWidth)+
-        ',0,'+a.scale+',0,0,0,0,1,0,0,'+a.top+',0,1)';
+      const center = i*step + cardWidth/2 - left;
+      const side = Math.max(-1,Math.min(1,2*center/width-1));
+      const yaw = -12 * side * Math.abs(side);
+      // Cancel perspective growth at the near edge. Both rows of corners stay level.
+      const height = 1 - Math.abs(Math.sin(yaw*Math.PI/180)) * cardWidth/(2*distance);
+      faces[i].style.transform = row.overflow
+        ? `perspective(${distance}px) rotateY(${yaw}deg) scaleY(${height})` : '';
     }
   }
   function wake() {
@@ -323,7 +319,7 @@ function mountWall(library, searching) {
       row.position += row.direction*64*row.speed*dt;
       row.position = cycle + ((row.position-cycle)%cycle+cycle)%cycle;
       node.scrollLeft = row.position;
-      curve(row);
+      orientPosters(row);
     }
     wake();
   }
@@ -339,14 +335,16 @@ function mountWall(library, searching) {
       const row = rows.get(entry.target);
       if (!entry.contentRect.width) continue;
       const phase = row.step ? row.position/row.step : 0;
-      row.cardWidth=row.cards[0].getBoundingClientRect().width;
+      // Measure the stationary layout box, never the projected poster.
+      row.cardWidth=row.node.firstElementChild.getBoundingClientRect().width;
       row.step=row.cardWidth+parseFloat(getComputedStyle(row.node).columnGap);
       row.width=entry.contentRect.width;
-      row.project=roomSurface(row.width);
+      row.overflow=row.node.scrollWidth>row.node.clientWidth;
+      row.lastLeft=null;
       row.cycle=row.repeats ? row.step*row.originals : 0;
       row.position=row.cycle ? row.cycle+(phase%row.originals)*row.step : 0;
       row.node.scrollLeft=row.position;
-      curve(row);
+      orientPosters(row);
     }
   });
   library.querySelectorAll('.wall-row').forEach((node,index) => {
@@ -362,7 +360,7 @@ function mountWall(library, searching) {
         node.append(clone);
       }
     }
-    const row={node, originals:originals.length, repeats, cards:Array.from(node.children),step:0,width:0,position:0,cycle:0,direction:index%2 ? -1 : 1,speed:.5,edge:false,touching:false};
+    const row={node, originals:originals.length, repeats, faces:node.querySelectorAll('.wall-face'),step:0,width:0,position:0,cycle:0,direction:index%2 ? -1 : 1,speed:.5,edge:false,touching:false};
     rows.set(node,row);
     observer.observe(node);
     resize.observe(node);
@@ -375,7 +373,7 @@ function mountWall(library, searching) {
     node.addEventListener('pointerdown',e=>{row.touching=e.pointerType!=='mouse'},options);
     node.addEventListener('scroll',()=>{
       if (Math.abs(node.scrollLeft-row.position)>1) row.position=node.scrollLeft;
-      curve(row);
+      orientPosters(row);
     },{...options,passive:true});
   });
   function endTouch(){for(const row of rows.values())row.touching=false;}
@@ -651,24 +649,33 @@ function drawResult(record, winnerImage) {
     status.textContent = next.title;
   }
   next.onclick = async () => {
-    if (!upcoming || next.disabled || busy || importing) return;
+    if (!upcoming || next.disabled || busy || importing || cancelPremiere) return;
     next.disabled = true;
     next.setAttribute('aria-busy','true');
     status.textContent = '';
     const task = generation;
     const restoreFocus = document.activeElement === next;
+    const stillHere = () => next.isConnected && task === generation && activeRecord === record
+      && !$('#result-view').hidden && !$('#history').open && !busy && !importing;
     try {
-      // Advance only after the exact ranked edition has loaded successfully.
+      // The premiere and the result share the exact same decoded poster.
       const image = await preparedImage(upcoming.movie);
-      if (!next.isConnected || task !== generation || activeRecord !== record || $('#result-view').hidden) return;
+      if (!stillHere()) return;
+      if (!reduceMotion.matches) {
+        await playPosterPremiere(image, upcoming.movie.title);
+        if (!stillHere()) return;
+      }
       history.replaceState({...history.state,matchFilm:upcoming.movie.id,resume:null},'');
       resetCopy();
       drawResult(record,image);
+      if (!reduceMotion.matches) {
+        $('#result-view').animate([{opacity:0},{opacity:1}],{duration:200,easing:easeOut});
+      }
       document.title = upcoming.movie.title+' · 匹配结果 · 电影色卡实验室';
       $('#match-announcement').textContent = '第 '+(index+2)+' 部，共 '+order.length+' 部，'+upcoming.movie.title;
       if (restoreFocus) ($('#next-match').disabled ? $('#result-name') : $('#next-match')).focus({preventScroll:true});
     } catch {
-      if (next.isConnected) status.textContent = '下一部海报加载失败，请重试。';
+      if (stillHere()) status.textContent = '下一部海报加载失败，请重试。';
     } finally {
       next.disabled = false;
       next.removeAttribute('aria-busy');
