@@ -208,6 +208,23 @@ function screenSurface() {
     throw error;
   });
 }
+// The mobile grid reproduces every Float32 position in screen.glb. Points
+// only use positions, so the phone can skip transferring the indexed mesh.
+function phoneScreenVertices() {
+  const vertices = new Float32Array((screenColumns+1)*(screenRows+1)*3);
+  let offset = 0;
+  for (let row=0; row<=screenRows; row++) {
+    const y = 1-2*row/screenRows;
+    for (let column=0; column<=screenColumns; column++) {
+      const x = 2*column/screenColumns-1;
+      vertices[offset++] = x;
+      vertices[offset++] = y;
+      vertices[offset++] = .24*x*x;
+    }
+  }
+  return vertices;
+}
+
 function disposeStage(stage) {
   stage.points?.geometry.dispose();
   stage.points?.material.dispose();
@@ -242,7 +259,8 @@ function warmPhoneStage() {
     const cores=navigator.hardwareConcurrency || 6, memory=navigator.deviceMemory || 4;
     pool.level=cores<=4 || memory<=2 ? 0 : cores>=8 && memory>=4 ? 2 : 1;
   }
-  pool.pending=screenSurface().then(vertices=>{
+  pool.pending=Promise.resolve().then(()=>{
+    const vertices=phoneScreenVertices();
     const stage={level:pool.level};
     try {
       stage.renderer=new THREE.WebGLRenderer({alpha:true,antialias:false});
@@ -340,7 +358,7 @@ async function renderPosterParticles(dialog,image,signal,phone=false,onHold) {
       ({scene,camera,renderer,points,layer}=stage);
       if (stage.level!==phoneParticles.level) {
         stage.level=phoneParticles.level;
-        const updated=createScreenPoints(await screenSurface(),null,particleLevels[stage.level].steps);
+        const updated=createScreenPoints(phoneScreenVertices(),null,particleLevels[stage.level].steps);
         points.geometry.dispose();
         points.geometry=updated.geometry;
         points.material.uniforms.uGrid.value.copy(updated.material.uniforms.uGrid.value);

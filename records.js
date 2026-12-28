@@ -33,8 +33,14 @@ const recordStore = {
     const request = store.get(id);
     request.onsuccess = () => {
       const record = request.result;
-      if (record?.recommendations[index]?.version !== poster.version) return;
-      record.recommendations[index] = poster;
+      if (!record) return;
+      if (index === 'winner') {
+        if (record.winner.version !== poster.version) return;
+        record.winner = poster;
+      } else {
+        if (record.recommendations[index]?.version !== poster.version) return;
+        record.recommendations[index] = poster;
+      }
       store.put(record);
     };
     return request;

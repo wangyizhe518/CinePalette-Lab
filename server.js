@@ -12,6 +12,7 @@ const MIME = {
   '.json': 'application/json; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
+  '.webp': 'image/webp',
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
 };
@@ -116,8 +117,12 @@ async function proxyPoster(url, response) {
 }
 
 const publicFiles = new Set(['/index.html', '/styles.css', '/app.js', '/photo-water.js', '/poster-gallery.js', '/rating-data.js', '/palette.js', '/catalog.js', '/film-data.js', '/films.js', '/records.js', '/posters/tmdb.svg']);
-publicFiles.add('/posters/mobile/previews.css');
+for (const {year} of films) {
+  const name = year >= 2000 ? 'previews' : 'previews-'+Math.floor(year/10)*10;
+  publicFiles.add('/posters/mobile/'+name+'.css');
+}
 publicFiles.add('/mobile-wall.js');
+publicFiles.add('/mobile-images.js');
 publicFiles.add('/fonts/hy-lingxin-brand.woff2');
 for (const name of ['gsap.min.js','Flip.min.js','lenis.min.js','three.min.js','vanta.fog.min.js',
   'OrbitControls.js','GLTFLoader.js','screen.glb','poster-particles.js']) {
@@ -128,7 +133,8 @@ function serveStatic(url, response) {
   try { pathname = decodeURIComponent(url.pathname); }
   catch { response.writeHead(400); response.end(); return; }
   if (pathname === '/') pathname = '/index.html';
-  if (!publicFiles.has(pathname) && !/^\/posters\/(?:landscape\/|mobile\/)?[1-9][0-9]*(?:-[a-z0-9-]+)?\.jpg$/.test(pathname)) { response.writeHead(404); response.end(); return; }
+  const phoneAsset = /^\/posters\/mobile\/[1-9][0-9]*(?:-[a-z0-9-]+)?\.(?:webp|json)$/.test(pathname);
+  if (!phoneAsset && !publicFiles.has(pathname) && !/^\/posters\/(?:landscape\/|mobile\/)?[1-9][0-9]*(?:-[a-z0-9-]+)?\.jpg$/.test(pathname)) { response.writeHead(404); response.end(); return; }
   const target = path.resolve(ROOT, `.${pathname}`);
   if (!target.startsWith(`${ROOT}${path.sep}`) || !fs.existsSync(target) || !fs.statSync(target).isFile()) {
     response.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });

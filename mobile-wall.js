@@ -9,37 +9,72 @@ function mountPhoneWall(library, searching, pause, project) {
   const canLoop = !searching && !reduceMotion.matches;
   let frame = 0, previous = 0;
 
-  function load(card, high) {
-    const placeholder = card.querySelector('img[data-src]');
-    if (!placeholder || loading.has(placeholder)) return;
-    loading.add(placeholder);
-    const img = new Image();
-    img.className = 'poster-image';
-    img.alt = placeholder.alt;
-    img.decoding = 'async';
-    img.fetchPriority = high ? 'high' : 'low';
-    img.src = './posters/mobile/'+card.dataset.id+'.jpg?v='+placeholder.dataset.version.slice(0,10);
-    img.decode().then(()=>{
+  let running = 0, queued = false, retry;
+
+  // Rebuild the next requests from current visibility so a fast vertical fling
+  // cannot leave old rows queued ahead of the new viewport.
+  function schedule() {
+    if (queued || abort.signal.aborted) return;
+    queued = true;
+    requestAnimationFrame(drain);
+  }
+  function drain() {
+    queued = false;
+    if (abort.signal.aborted || !visible.size || document.hidden) return;
+    if (importing || busy || cancelPremiere) {
+      clearTimeout(retry);
+      retry = setTimeout(schedule,180);
+      return;
+    }
+    const slow = phoneImages.constrained();
+    const limit = slow ? 4 : 6;
+    const candidates = [];
+    for (const row of visible) {
+      if (!row.mounted) continue;
+      for (let i=row.first; i<row.last; i++) candidates.push([row,i,true]);
+    }
+    for (const row of visible) {
+      if (!row.mounted) continue;
+      const ahead = row.forward ? row.last : row.first-1;
+      candidates.push([row,ahead,false]);
+      if (!slow) candidates.push([row,row.forward ? row.first-1 : row.last,false]);
+    }
+    for (const [row,index,high] of candidates) {
+      if (running >= limit || (!high && running >= (slow ? 1 : 2))) break;
+      const card = row.cards[index];
+      const placeholder = card?.querySelector('img[data-src]');
+      if (!placeholder || loading.has(placeholder)) continue;
+      loading.add(placeholder);
+      running++;
+      load(card,placeholder,high,row.step).finally(()=>{
+        running--;
+        schedule();
+      });
+    }
+  }
+
+  async function load(card,placeholder,high,width) {
+    try {
+      const img = await phoneImages.cover(card.dataset.id,placeholder.dataset.version,high,width);
       if (!placeholder.isConnected || abort.signal.aborted) return;
+      img.className = 'poster-image';
+      img.alt = placeholder.alt;
       const link = placeholder.parentElement;
       placeholder.replaceWith(img);
       link.dataset.ready = 'true';
-    }).catch(()=>{
-      if (placeholder.isConnected && !abort.signal.aborted) loadCard(placeholder,null);
-    });
+    } catch {
+      if (placeholder.isConnected && !abort.signal.aborted) await loadCard(placeholder,null);
+    }
   }
 
   function paint(row, left, direction) {
     const first = Math.floor(left/row.step);
     const last = Math.ceil((left+row.width)/row.step);
-    const key = first+':'+last+':'+direction;
-    if (row.range !== key) {
-      row.range = key;
-      // Give visible cards priority over the next two in the direction of travel.
-      for (let i=first; i<last; i++) if (row.cards[i]) load(row.cards[i],visible.has(row));
-      for (const i of [first-1,last,direction>0 ? last+1 : first-2]) {
-        if (row.cards[i]) load(row.cards[i],false);
-      }
+    if (row.first!==first || row.last!==last || row.forward!==(direction>0)) {
+      row.first=first;
+      row.last=last;
+      row.forward=direction>0;
+      schedule();
     }
     // Translation is subpixel. At 32 px/s, recalculating 3D corners for every
     // fractional pixel on high refresh displays adds work without visible gain.
@@ -64,10 +99,26 @@ function mountPhoneWall(library, searching, pause, project) {
     row.faces=row.cards=null;
   }
 
+  function loadPlaceholders(row) {
+    const year = Number(row.items[0].querySelector('time').textContent);
+    if (year>=2000) return;
+    const name = 'previews-'+Math.floor(year/10)*10;
+    if (document.getElementById(name)) return;
+    const link = document.createElement('link');
+    link.id = name;
+    link.media = phoneView.media;
+    link.rel = 'stylesheet';
+    link.fetchPriority = 'low';
+    link.href = './posters/mobile/'+name+'.css?rev=phone-images';
+    link.onerror = () => link.remove();
+    document.head.append(link);
+  }
+
   function mount(row) {
     const {node,track,items} = row;
     const width = node.clientWidth;
     if (!width || !row.near) return;
+    loadPlaceholders(row);
     const cardWidth = items[0].getBoundingClientRect().width;
     const step = cardWidth+parseFloat(getComputedStyle(track).columnGap);
     if (!step || (row.mounted && row.width===width && row.step===step)) return;
@@ -85,7 +136,7 @@ function mountPhoneWall(library, searching, pause, project) {
       track.prepend(...Array.from({length:pad},(_,i)=>copy(i-pad)));
       track.append(...Array.from({length:pad},(_,i)=>copy(count+i)));
     }
-    Object.assign(row,{mounted:true,step,pad,width,cardWidth,range:null,lastLeft:null,
+    Object.assign(row,{mounted:true,step,pad,width,cardWidth,first:null,lastLeft:null,
       cards:Array.from(track.children),faces:track.querySelectorAll('.wall-face'),
       overflow:!!pad || count*step-(step-cardWidth)>width});
     row.phase = row.loop ? (row.phase%count+count)%count : Math.min(row.phase,(node.scrollWidth-width)/step);
@@ -126,7 +177,7 @@ function mountPhoneWall(library, searching, pause, project) {
       if (row.near) mount(row);
       else if (row.mounted && !row.focused && !row.held) removeCopies(row);
     }
-  },{rootMargin:'540px 0px'});
+  },{rootMargin:'260px 0px'});
   const inView=new IntersectionObserver(entries=>{
     for (const e of entries) {
       const row=rows.get(e.target);
@@ -136,6 +187,7 @@ function mountPhoneWall(library, searching, pause, project) {
         visible.add(row);
         mount(row);
       } else visible.delete(row);
+      schedule();
     }
     wake();
   });
@@ -186,9 +238,10 @@ function mountPhoneWall(library, searching, pause, project) {
       paint(row,row.left,direction);
     },options);
   });
-  document.addEventListener('visibilitychange',wake,options);
+  document.addEventListener('visibilitychange',()=>{ wake(); schedule(); },options);
   return ()=>{
     abort.abort();
+    clearTimeout(retry);
     cancelAnimationFrame(frame);
     nearby.disconnect();
     inView.disconnect();

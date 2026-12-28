@@ -100,9 +100,47 @@ function mountPosterGallery(content, editions, first, title, isActive, onSelect)
     });
   }
 
+  const mobile = phoneView.matches;
+  const previews = mobile ? phoneImages.gallery(content.dataset.movie) : null;
+  let sharpenTimer;
+
+  async function firstFrame(panel) {
+    if (mobile) {
+      const data = (await previews)?.[panel.asset.version];
+      if (data) {
+        const image = new Image();
+        image.src = 'data:image/webp;base64,'+data;
+        try {
+          await image.decode();
+          panel.preview = true;
+          return image;
+        } catch { /* A missing preview can still use the original artwork. */ }
+      }
+    }
+    return preparedImage(panel.asset);
+  }
+
+  function sharpen(panel) {
+    clearTimeout(sharpenTimer);
+    if (!panel.preview) return;
+    sharpenTimer = setTimeout(async ()=>{
+      const current = () => active() && at(requested)===panel && at(shown)===panel && panel.preview;
+      if (!current()) return;
+      try {
+        const image = await preparedImage(panel.asset);
+        if (!current()) return;
+        image.alt = panel.image.alt;
+        image.draggable = false;
+        panel.node.replaceChildren(image);
+        panel.image = image;
+        panel.preview = false;
+      } catch { /* Keep the decoded preview usable on an interrupted network. */ }
+    },phoneImages.constrained() ? 350 : 160);
+  }
+
   function load(panel) {
     if (!panel.loading) {
-      panel.loading = preparedImage(panel.asset).then(image => {
+      panel.loading = firstFrame(panel).then(image => {
         image.alt = title+' 海报';
         image.draggable = false;
         panel.node.replaceChildren(image);
@@ -145,9 +183,19 @@ function mountPosterGallery(content, editions, first, title, isActive, onSelect)
     frame.setAttribute('aria-busy','false');
     plotStatus.hidden = true;
     onSelect(panel.asset, slot);
+    if (mobile) sharpen(panel);
     if (count > 1) {
       for (const button of gallery.querySelectorAll('[data-step]')) button.hidden = false;
       neighbors(index);
+      if (mobile && count > 3) {
+        // Decode the next pair from the same bundle without fetching full posters.
+        for (const offset of [-2,2]) {
+          const neighbor = at(index+offset);
+          previews.then(bundle=>{
+            if (active() && bundle?.[neighbor.asset.version]) load(neighbor).catch(()=>{});
+          });
+        }
+      }
     }
   }
 
