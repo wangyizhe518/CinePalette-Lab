@@ -15,7 +15,6 @@ let catalog = { movies: films, message: 'TMDB 海报 · 本地片库' };
 let records = [];
 let activeRecord = null;
 let draft = null;
-let mode = 'home';
 let generation = 0;
 let busy = '';
 let renderedDraft;
@@ -23,6 +22,7 @@ let importing = false;
 let galleryYear = 'all';
 
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+const phoneView = matchMedia('(pointer:coarse) and (max-width:740px), (pointer:coarse) and (max-width:1024px) and (max-height:600px)');
 const easeOut = 'cubic-bezier(.23,1,.32,1)';
 
 // Analytic critically damped spring. Position and velocity survive a change of target.
@@ -279,6 +279,7 @@ function mountWall(library, searching) {
   pause.hidden = searching || reduceMotion.matches || !library.querySelector('.wall-row');
   pause.setAttribute('aria-pressed', String(wallPaused));
   pause.textContent = wallPaused ? '继续滚动' : '暂停滚动';
+  if (phoneView.matches) return mountPhoneWall(library,searching,pause,orientPosters);
   pause.onclick = () => {
     wallPaused = !wallPaused;
     pause.setAttribute('aria-pressed', String(wallPaused));
@@ -286,10 +287,9 @@ function mountWall(library, searching) {
     wake();
   };
 
-  function orientPosters(row) {
+  function orientPosters(row, left = row.node.scrollLeft) {
     const {node,faces,step,width,cardWidth} = row;
     if (!step) return;
-    const left = node.scrollLeft;
     if (left === row.lastLeft) return;
     row.lastLeft = left;
     const start = Math.max(0,Math.floor(left/step)-1);
@@ -384,6 +384,7 @@ function mountWall(library, searching) {
   return () => {cancelAnimationFrame(frame); listeners.abort(); observer.disconnect(); resize.disconnect();};
 }
 reduceMotion.addEventListener('change',()=>drawLibrary());
+phoneView.addEventListener('change',()=>drawLibrary());
 
 function drawLibrary() {
   const library = $('#library');
@@ -400,7 +401,7 @@ function drawLibrary() {
       ? '没有找到符合条件的影片，可以更换片名或年代。' : '这个年代暂未收录影片，可以切换到其他年代。')+'</p>';
   disposeWall = mountWall(library, !!query);
 
-  prepareCards(library);
+  if (!phoneView.matches) prepareCards(library);
   if (focusedFilm) $('#library a[href="'+CSS.escape(focusedFilm)+'"]')?.focus({preventScroll:true});
 }
 
@@ -423,25 +424,13 @@ function updateForm(message = '') {
   $('#photo-status').classList.toggle('error', Boolean(message));
   $('#photo-status').textContent = message || (importing ? '正在提取主色…' : '照片仅在浏览器内取色');
   $('#pick').disabled = Boolean(busy);
-  $('#match').textContent = busy || (mode === 'rematch' ? '确认匹配' : '开始匹配');
+  $('#match').textContent = busy || '开始匹配';
   $('#match').disabled = !ready || !catalog.movies.length || Boolean(busy) || importing;
 }
 
-function placeLab(nextMode) {
-  clearToss();
+function resetLab() {
   generation++;
-  busy = '';
-  importing = false;
-  mode = nextMode;
   draft = null;
-  const rematch = mode === 'rematch';
-  lab.hidden = mode === 'closed';
-  $('#rematch-slot').hidden = !rematch;
-  (rematch ? $('#rematch-slot') : $('#home-slot')).append(lab);
-  $('#cancel').hidden = !rematch;
-  $('#lab-title').textContent = rematch ? '再次匹配' : '照片实验室';
-  $('#palette-heading').textContent = rematch ? '新照片五色' : '照片五色';
-  $('#lab-help').textContent = rematch ? '选择新照片，确认后将生成一条新的匹配记录。' : '根据照片的五种主色和整体色调，找到配色相近的电影海报。';
   updateForm();
 }
 
@@ -563,8 +552,59 @@ async function tossPhoto(src, task) {
   });
 }
 
+// Rank in short batches during the phone's photo animation. Each film has all
+// its editions in one batch, so the scoring and final sort stay identical.
+async function phoneRanking(input, movies, valid) {
+  const ranked=[];
+  for (let i=0;i<movies.length;i+=8) {
+    await new Promise(resolve=>setTimeout(resolve,0));
+    if (!valid()) return null;
+    ranked.push(...rankFilms(input.palette,movies.slice(i,i+8),input.profile));
+  }
+  return ranked.sort((a,b)=>compareMatches(a,b) || a.movie.id-b.movie.id);
+}
+const draftPreviews=new WeakMap();
+function preparePhoneMatch(input,task) {
+  const movies=catalog.movies;
+  const valid=()=>generation===task && movies===catalog.movies;
+  const ready=phoneRanking(input,movies,valid).then(async ranked=>{
+    if (!ranked?.length || !valid()) return null;
+    const winner=ranked[0].movie;
+    const related=phoneRanking(winner,movies.filter(item=>item.id!==winner.id),valid);
+    const poster=await snapshot(winner);
+    if (!valid()) return null;
+    const image=await preparedImage(poster);
+    if (valid()) warmPhoneArtwork(image);
+    const matches=await related;
+    return matches && {ranked,poster,image,recommendations:matches.slice(0,5).map(item=>item.movie)};
+  }).catch(()=>null);
+  draftPreviews.set(input,{movies,ready});
+}
+
+function warmPhoneParticles() {
+  if (phoneView.matches && !reduceMotion.matches) warmPhoneStage().catch(()=>{});
+}
+
+// Keep only one speculative poster in memory. Start while the preceding
+// animation is playing, before the recommendation images compete for bandwidth.
+let nextPhoneImage;
+function primePhonePoster(movie) {
+  if (!movie || !phoneView.matches || reduceMotion.matches || navigator.connection?.saveData) {
+    nextPhoneImage=null;
+    return;
+  }
+  if (nextPhoneImage?.movie!==movie) {
+    nextPhoneImage={movie,ready:preparedImage(movie).then(image=>{
+      if (nextPhoneImage?.movie===movie && !cancelPremiere) warmPhoneArtwork(image);
+      return image;
+    }).catch(()=>null)};
+  }
+  return nextPhoneImage.ready;
+}
+
 async function importPhoto(file) {
   if (!file || busy) return;
+  warmPhoneParticles();
   clearToss();
   const task = ++generation;
   importing = true;
@@ -577,6 +617,7 @@ async function importPhoto(file) {
       if (!palette.length) throw new Error('blank');
       return {photo: thumbnail(image, 600), palette, profile:colorProfile(samples)};
     });
+    if (task === generation && phoneView.matches && !reduceMotion.matches) preparePhoneMatch(photo,task);
     if (task === generation) await tossPhoto(photo.photo,task);
     if (task === generation) draft = photo;
   } catch { error = draft ? '新照片无法读取，仍可用上一张匹配。' : '无法读取图片，请选择有效的 JPG、PNG 或 WebP。'; }
@@ -618,11 +659,23 @@ function similarPosters(movie) {
   return closestFilms(movie.palette,catalog.movies.filter(item=>item.id!==movie.id),movie.profile).slice(0,5);
 }
 
-function drawResult(record, winnerImage) {
+function revealPhonePoster() {
+  if (!phoneView.matches) return;
+  const hero=$('.hero-poster');
+  if (!hero || $('#result-view').hidden) return;
+  const box=hero.getBoundingClientRect();
+  const height=window.visualViewport?.height || innerHeight;
+  if (box.top>=10 && box.bottom<=height-10) return;
+  const controls=$('.result-actions').getBoundingClientRect();
+  const inset=Math.max(12,Math.min(32,height-12-(controls.bottom-box.top)));
+  window.scrollBy({top:box.top-inset,behavior:'instant'});
+}
+
+function drawResult(record, winnerImage, preparedRecommendations) {
   const order = matchOrder(record);
   const index = Math.max(0,order.findIndex(entry=>entry.movie.id===history.state?.matchFilm));
   const {movie,limited,missingColor} = order[index];
-  const recommendations = index ? similarPosters(movie) : record.recommendations;
+  const recommendations = index ? preparedRecommendations || similarPosters(movie) : record.recommendations;
   const summary = index ? {...record,winner:movie,limited,missingColor,demo:false} : record;
   $('#save-status').textContent = record.sessionOnly ? '浏览器存储不可用，本次记录仅在当前页面保留。' : '';
   const posterClass = movie.wide ? 'hero-poster' : 'hero-poster portrait';
@@ -632,7 +685,7 @@ function drawResult(record, winnerImage) {
     + '<div class="comparison"><h3><img class="result-photo" src="'+escapeText(record.photo)+'" alt="匹配照片缩略图">照片五色</h3>'+swatches(record.palette,true)
     + '<h3>海报五色</h3>'+swatches(movie.palette,true)
     + '<p class="feedback" role="status">点击色块复制 HEX 色值</p></div>'
-    + '<div class="result-actions"><button id="rematch" class="secondary" aria-controls="rematch-slot" aria-expanded="false">再次匹配</button>'
+    + '<div class="result-actions"><button id="rematch" class="secondary">再次匹配</button>'
     + '<button id="download-poster" class="primary">下载海报</button>'
     + '<button id="next-match" type="button" class="secondary" aria-label="查看下一部匹配电影" title="查看下一部匹配电影">'
     + '<svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
@@ -642,6 +695,15 @@ function drawResult(record, winnerImage) {
   const next = $('#next-match');
   const status = $('.match-status');
   const upcoming = order[index+1];
+  if (phoneView.matches && !upcoming) nextPhoneImage=null;
+  let preloaded, related;
+  if (upcoming && phoneView.matches && !reduceMotion.matches) {
+    preloaded=primePhonePoster(upcoming.movie);
+    const candidates=catalog.movies.filter(item=>item.id!==upcoming.movie.id);
+    phoneRanking(upcoming.movie,candidates,()=>next.isConnected && !$('#result-view').hidden)
+      .then(matches=>{if(matches) related=matches.slice(0,5).map(entry=>entry.movie);})
+      .catch(()=>{});
+  }
   if (!upcoming) {
     next.disabled = true;
     next.title = '已看完全部匹配电影';
@@ -659,15 +721,18 @@ function drawResult(record, winnerImage) {
       && !$('#result-view').hidden && !$('#history').open && !busy && !importing;
     try {
       // The premiere and the result share the exact same decoded poster.
-      const image = await preparedImage(upcoming.movie);
+      warmPhoneParticles();
+      const image = (preloaded && await preloaded) || await preparedImage(upcoming.movie);
       if (!stillHere()) return;
       if (!reduceMotion.matches) {
+        if (phoneView.matches) primePhonePoster(order[index+2]?.movie);
         await playPosterPremiere(image, upcoming.movie.title);
         if (!stillHere()) return;
       }
       history.replaceState({...history.state,matchFilm:upcoming.movie.id,resume:null},'');
       resetCopy();
-      drawResult(record,image);
+      drawResult(record,image,related);
+      revealPhonePoster();
       if (!reduceMotion.matches) {
         $('#result-view').animate([{opacity:0},{opacity:1}],{duration:200,easing:easeOut});
       }
@@ -723,20 +788,24 @@ function drawResult(record, winnerImage) {
   if (winnerImage) loadCard($('.hero-poster img'), null, winnerImage);
   else prepareCards($('#result-summary'));
   // Each recommendation can be displayed, archived and retried independently.
-  $('#recommendations').querySelectorAll('img[data-src]').forEach(img => loadCard(img, index ? null : record));
-  $('#rematch').setAttribute('aria-expanded',String(mode==='rematch'));
+  const covers=$('#recommendations').querySelectorAll('img[data-src]');
+  if (phoneView.matches) loadPhoneRecommendations(covers,index ? null : record);
+  else covers.forEach(img => loadCard(img, index ? null : record));
   $('#rematch').onclick = () => {
-    if (mode === 'rematch') { cancelRematch(); return; }
-    placeLab('rematch');
-    $('#rematch').setAttribute('aria-expanded','true');
-    $('#pick').focus();
+    history.pushState({}, '', '#home');
+    drawRoute();
+    $('#pick').focus({preventScroll:true});
   };
 }
 
-function cancelRematch() {
-  placeLab('closed');
-  $('#rematch').setAttribute('aria-expanded','false');
-  $('#rematch').focus();
+async function loadPhoneRecommendations(covers,record) {
+  // Never decode five full-size images or archive them all on the same frame.
+  for (const img of covers) {
+    if (!img.isConnected && !record) return;
+    while (cancelPremiere) await new Promise(resolve=>setTimeout(resolve,120));
+    if (img.isConnected) await loadCard(img,record);
+    else if (record) await archiveRecommendation(record,img.dataset.version);
+  }
 }
 
 function ratingRows(movie) {
@@ -1146,9 +1215,10 @@ function drawRoute(focus = true, winnerImage) {
   $('#home-view').hidden = !!activeRecord;
   $('#result-view').hidden = !activeRecord;
   const reuseView = wasDetail && previousRecord === activeRecord;
-  if (!reuseView) placeLab(activeRecord ? 'closed' : 'home');
+  if (!reuseView) resetLab();
   if (activeRecord) {
-    if (!reuseView) drawResult(activeRecord, winnerImage);
+    const alreadyDrawn = winnerImage && $('#result-summary').contains(winnerImage);
+    if (!reuseView && !alreadyDrawn) drawResult(activeRecord, winnerImage);
     if (focus) $('#result-name').focus({preventScroll:true});
   }
   document.title = (activeRecord ? $('#result-name').textContent+' · 匹配结果' : '同色银幕') + ' · 电影色卡实验室';
@@ -1161,7 +1231,7 @@ function drawRoute(focus = true, winnerImage) {
 }
 
 let cancelPremiere;
-function playPosterPremiere(image, title) {
+function playPosterPremiere(image, title, onHold) {
   const dialog = document.createElement('dialog');
   dialog.className = 'poster-premiere';
   dialog.setAttribute('aria-label',title+' · 海报聚合');
@@ -1176,11 +1246,18 @@ function playPosterPremiere(image, title) {
       dialog.remove();
       cancelPremiere = null;
       resolve();
+      const upcoming=nextPhoneImage;
+      if (phoneView.matches && upcoming && !reduceMotion.matches) {
+        setTimeout(async()=>{
+          const prepared=await upcoming.ready;
+          if (prepared && nextPhoneImage===upcoming && !cancelPremiere) warmPhoneArtwork(prepared);
+        },100);
+      }
     }
     cancelPremiere = finish;
     dialog.oncancel = event => { event.preventDefault(); finish(); };
     reduceMotion.addEventListener('change', finish, {signal:lifecycle.signal});
-    renderPosterParticles(dialog, image, lifecycle.signal).then(finish, finish);
+    renderPosterParticles(dialog, image, lifecycle.signal, phoneView.matches, onHold).then(finish, finish);
   });
 }
 // Save small navigation fields in the source history entry, never in a match snapshot.
@@ -1235,13 +1312,17 @@ async function commitMatch() {
   updateForm();
   const input = draft;
   const task = generation;
-  const ranked = rankFilms(input.palette,catalog.movies,input.profile);
+  const preview=phoneView.matches && draftPreviews.get(input);
+  const ready=preview && preview.movies===catalog.movies && await preview.ready;
+  if (generation!==task) return;
+  const prepared=ready && preview.movies===catalog.movies ? ready : null;
+  const ranked = prepared?.ranked || rankFilms(input.palette,catalog.movies,input.profile);
   const {movie:winner,distance,limited,missingColor} = ranked[0];
-  const recommendations = similarPosters(winner);
+  const recommendations = prepared?.recommendations || similarPosters(winner);
   let mainPoster, winnerImage;
   try {
-    mainPoster = await snapshot(winner);
-    winnerImage = await preparedImage(mainPoster);
+    mainPoster = prepared?.poster || await snapshot(winner);
+    winnerImage = prepared?.image || await preparedImage(mainPoster);
   } catch {
     if (generation !== task) return;
     busy = '';
@@ -1257,11 +1338,29 @@ async function commitMatch() {
   matchOrder(record,ranked);
   busy = '正在保存…';
   updateForm();
+  const startEarly=phoneView.matches && !reduceMotion.matches;
+  let premiere;
+  if (startEarly) {
+    clearToss();
+    // Lay out the first result behind the fully opaque poster during its hold.
+    // Navigation and focus still switch only after the animation has finished.
+    premiere=playPosterPremiere(winnerImage,record.winner.title,()=>{
+      if (generation!==task || activeRecord || !records.includes(record)) return;
+      $('#home-view').hidden=true;
+      $('#result-view').hidden=false;
+      drawResult(record,winnerImage);
+    });
+    primePhonePoster(ranked[1]?.movie);
+  }
   try { await recordStore.put(record); } catch { record.sessionOnly = true; }
   records.unshift(record);
   if (generation !== task) return;
-  if (!reduceMotion.matches) await playPosterPremiere(winnerImage, record.winner.title);
-  if (generation === task) openRecord(record.id, winnerImage);
+  if (startEarly) await premiere;
+  else if (!reduceMotion.matches) await playPosterPremiere(winnerImage, record.winner.title);
+  if (generation === task) {
+    openRecord(record.id, winnerImage);
+    revealPhonePoster();
+  }
 }
 
 function drawHistory() {
@@ -1279,7 +1378,10 @@ function drawHistory() {
   prepareCards($('#history-list'));
 }
 
-$('#pick').onclick = () => $('#file').click();
+$('#pick').onclick = () => {
+  $('#file').click();
+  warmPhoneParticles();
+};
 $('#file').onchange = event => {
   const input = event.target;
   const file = input.files[0];
@@ -1293,7 +1395,6 @@ $('#drop').onclick = event => {
   if (!draft && !event.target.closest('button,input')) $('#pick').click();
 };
 $('#match').onclick = commitMatch;
-$('#cancel').onclick = cancelRematch;
 const drawerPanel = $('#history');
 let drawerWidth, drawerStart;
 const drawerSlide = spring(x => {

@@ -4,6 +4,7 @@ const path = require('node:path');
 
 const ROOT = __dirname;
 const MIME = {
+  '.woff2': 'font/woff2',
   '.glb': 'model/gltf-binary',
   '.html': 'text/html; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
@@ -115,6 +116,9 @@ async function proxyPoster(url, response) {
 }
 
 const publicFiles = new Set(['/index.html', '/styles.css', '/app.js', '/photo-water.js', '/poster-gallery.js', '/rating-data.js', '/palette.js', '/catalog.js', '/film-data.js', '/films.js', '/records.js', '/posters/tmdb.svg']);
+publicFiles.add('/posters/mobile/previews.css');
+publicFiles.add('/mobile-wall.js');
+publicFiles.add('/fonts/hy-lingxin-brand.woff2');
 for (const name of ['gsap.min.js','Flip.min.js','lenis.min.js','three.min.js','vanta.fog.min.js',
   'OrbitControls.js','GLTFLoader.js','screen.glb','poster-particles.js']) {
   publicFiles.add('/motion-vendor/' + name);
@@ -124,7 +128,7 @@ function serveStatic(url, response) {
   try { pathname = decodeURIComponent(url.pathname); }
   catch { response.writeHead(400); response.end(); return; }
   if (pathname === '/') pathname = '/index.html';
-  if (!publicFiles.has(pathname) && !/^\/posters\/(?:landscape\/)?[1-9][0-9]*(?:-[a-z0-9-]+)?\.jpg$/.test(pathname)) { response.writeHead(404); response.end(); return; }
+  if (!publicFiles.has(pathname) && !/^\/posters\/(?:landscape\/|mobile\/)?[1-9][0-9]*(?:-[a-z0-9-]+)?\.jpg$/.test(pathname)) { response.writeHead(404); response.end(); return; }
   const target = path.resolve(ROOT, `.${pathname}`);
   if (!target.startsWith(`${ROOT}${path.sep}`) || !fs.existsSync(target) || !fs.statSync(target).isFile()) {
     response.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });

@@ -31,7 +31,12 @@ main {padding-block:32px 64px}
 .mast-inner,.section-head,.film-tools,.drawer-head {justify-content:space-between}
 .mast-inner {height:74px}
 .brand {white-space:nowrap}
-.brand b {font-size:23px;letter-spacing:-.02em}
+@font-face {
+  font-family:"汉仪菱心体简";
+  src:url("./fonts/hy-lingxin-brand.woff2") format("woff2");
+  font-display:swap;
+}
+.brand b {font-family:"汉仪菱心体简",sans-serif;font-weight:400;font-size:23px;letter-spacing:.06em}
 .brand-sub {border-left:1px solid var(--line);padding-left:14px;font-size:14px;color:var(--muted)}
 .mark {display:flex;gap:3px;transform:skew(-12deg);padding-inline:3px}
 .mark i {width:8px;height:28px;border-radius:2px;background:#bebebe}
@@ -169,8 +174,6 @@ img.poster-image[data-src] {visibility:hidden}
 .result-photo {width:80px;height:48px;border-radius:5px;background:var(--tint);object-fit:contain}
 .comparison .sample i {height:44px}
 #recommendations .film-grid {grid-template-columns:repeat(3,minmax(0,1fr))}
-#rematch-slot {margin-top:28px}
-#rematch-slot .lab-head h1 {font-size:25px}
 .empty {background:var(--tint);padding:22px;border-radius:10px;font-size:14px;color:var(--muted)}
 .notice:not(:empty),#save-status:not(:empty) {padding:14px 0;font-size:14px}
 .film-page {background:#131313;min-height:100vh}
@@ -509,6 +512,9 @@ main:has(#home-view:not([hidden])) {padding-top:14px}
 html:has(.poster-premiere[open]) {overflow:hidden}
 
 .wall-row .film {flex:0 0 clamp(116px,17cqw,204px)}
+.wall-track {display:flex;gap:inherit;align-items:flex-start;flex:none;width:max-content}
+.wall-track.in-view {will-change:transform}
+.wall-track .film {flex:none;width:clamp(116px,17cqw,204px)}
 .wall-face {display:grid;grid-template-columns:minmax(0,1fr);transform-origin:center}
 .wall-row .poster,.wall-row .strip {grid-area:1/1}
 .wall-row .poster {border-radius:9px;outline-offset:-3px;background:#1a1a1a;box-shadow:0 1px #ffffff1a}
@@ -533,6 +539,15 @@ html:has(.poster-premiere[open]) {overflow:hidden}
   .library-filters .filter {grid-column:1;grid-row:2}
   #wall-pause {grid-column:2;grid-row:2}
   .wall-row .film {flex-basis:clamp(112px,34cqw,160px)}
+  .wall-track .film {flex:none;width:clamp(112px,34cqw,160px)}
+}
+@media (pointer:coarse) and (orientation:landscape) and (min-width:560px) and (max-width:1024px) and (max-height:600px) {
+  #result-summary {grid-template-columns:minmax(0,1fr) minmax(280px,1fr);align-items:start;gap:18px;padding:16px}
+  #result-summary .hero-poster {position:sticky;top:max(12px,env(safe-area-inset-top))}
+  #result-summary .result-actions {gap:6px}
+  #result-summary .result-actions button {padding-inline:8px;white-space:nowrap}
+  #result-summary .match-position {font-size:12px}
+  #result-summary .sample b {font-size:clamp(10px,1.4vw,12px)}
 }
 @media (prefers-reduced-motion:reduce) {
   *, .drawer::backdrop {transition:none!important;scroll-behavior:auto!important}

@@ -55,19 +55,23 @@ const landingShader = `
   }
 `;
 
-function createScreenPoints(surface, poster, steps) {
-  const grid = new THREE.Vector2(screenColumns*steps,screenRows*steps);
-  const vertices = sampleScreen(surface,grid,steps);
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position',new THREE.BufferAttribute(vertices,3));
+function samplePointColors(vertices, colors, poster) {
   const data = poster.getContext('2d').getImageData(0,0,poster.width,poster.height).data;
-  const colors = new Float32Array(vertices.length);
   for (let i=0; i<vertices.length; i+=3) {
     const x = Math.round((vertices[i]+1)*.5*(poster.width-1));
     const y = Math.round((1-vertices[i+1])*.5*(poster.height-1));
     const index = (y*poster.width+x)*4;
     for (let c=0; c<3; c++) colors[i+c]=data[index+c]/255;
   }
+}
+
+function createScreenPoints(surface, poster, steps) {
+  const grid = new THREE.Vector2(screenColumns*steps,screenRows*steps);
+  const vertices = sampleScreen(surface,grid,steps);
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position',new THREE.BufferAttribute(vertices,3));
+  const colors = new Float32Array(vertices.length);
+  if (poster) samplePointColors(vertices,colors,poster);
   geometry.setAttribute('color',new THREE.BufferAttribute(colors,3));
   const material = new THREE.ShaderMaterial({
     blending: THREE.AdditiveBlending,
@@ -192,41 +196,184 @@ function createPosterLayer(poster, uniforms) {
   return layer;
 }
 
-async function renderPosterParticles(dialog,image,signal) {
+// Warm a single mobile scene while the photograph is being prepared. Keep only
+// geometry and shader programs between matches, never the previous poster.
+const particleLevels = [
+  {steps:1.25, dpr:1.25}, {steps:1.625, dpr:1.5}, {steps:2, dpr:2}
+];
+const phoneParticles = {level:null, cached:null, pending:null, expiry:0, fastRuns:0};
+function screenSurface() {
+  return screenVertices ||= loadScreenVertices().catch(error=>{
+    screenVertices=null;
+    throw error;
+  });
+}
+function disposeStage(stage) {
+  stage.points?.geometry.dispose();
+  stage.points?.material.dispose();
+  stage.layer?.geometry.dispose();
+  stage.layer?.material.uniforms.uPoster.value?.dispose();
+  stage.layer?.material.dispose();
+  stage.renderer?.dispose();
+  stage.renderer?.forceContextLoss();
+}
+function dropPhoneStage() {
+  const stage=phoneParticles.cached;
+  if (!stage || stage.inUse) return;
+  clearTimeout(phoneParticles.expiry);
+  phoneParticles.cached=null;
+  disposeStage(stage);
+}
+function expirePhoneStage() {
+  clearTimeout(phoneParticles.expiry);
+  phoneParticles.expiry=setTimeout(dropPhoneStage,45000);
+}
+window.addEventListener('pagehide',dropPhoneStage);
+
+function warmPhoneStage() {
+  const pool=phoneParticles;
+  if (pool.pending) return pool.pending;
+  if (pool.cached && !pool.cached.renderer.getContext().isContextLost()) {
+    expirePhoneStage();
+    return Promise.resolve(pool.cached);
+  }
+  dropPhoneStage();
+  if (pool.level===null) {
+    const cores=navigator.hardwareConcurrency || 6, memory=navigator.deviceMemory || 4;
+    pool.level=cores<=4 || memory<=2 ? 0 : cores>=8 && memory>=4 ? 2 : 1;
+  }
+  pool.pending=screenSurface().then(vertices=>{
+    const stage={level:pool.level};
+    try {
+      stage.renderer=new THREE.WebGLRenderer({alpha:true,antialias:false});
+      stage.camera=new THREE.PerspectiveCamera(45,1,.1,50);
+      stage.camera.position.z=4;
+      stage.scene=new THREE.Scene();
+      stage.points=createScreenPoints(vertices,null,particleLevels[stage.level].steps);
+      const blank=document.createElement('canvas');
+      blank.width=blank.height=1;
+      stage.layer=createPosterLayer(blank,stage.points.material.uniforms);
+      stage.scene.add(stage.points,stage.layer);
+      stage.renderer.setSize(2,2,false);
+      // Compile both passes without drawing every grain into the same four pixels.
+      stage.points.geometry.setDrawRange(0,1);
+      stage.renderer.render(stage.scene,stage.camera);
+      stage.points.geometry.setDrawRange(0,Infinity);
+      stage.layer.material.uniforms.uPoster.value.dispose();
+      stage.layer.material.uniforms.uPoster.value=null;
+      pool.cached=stage;
+      expirePhoneStage();
+      return stage;
+    } catch (error) {
+      disposeStage(stage);
+      throw error;
+    }
+  }).finally(()=>{pool.pending=null});
+  return pool.pending;
+}
+
+const phoneArtwork=new WeakMap();
+function posterCanvas(image) {
+  const poster=document.createElement('canvas');
+  poster.className='resolved-poster';
+  poster.width=Math.min(1600,image.naturalWidth);
+  poster.height=Math.round(poster.width*image.naturalHeight/image.naturalWidth);
+  poster.getContext('2d').drawImage(image,0,0,poster.width,poster.height);
+  return poster;
+}
+
+function phoneColors(stage,poster) {
+  const sample=document.createElement('canvas');
+  sample.width=Math.min(poster.width,672);
+  sample.height=Math.round(sample.width*poster.height/poster.width);
+  sample.getContext('2d',{willReadFrequently:true}).drawImage(poster,0,0,sample.width,sample.height);
+  const vertices=stage.points.geometry.attributes.position.array;
+  const colors=new Float32Array(vertices.length);
+  samplePointColors(vertices,colors,sample);
+  return colors;
+}
+function warmPhoneArtwork(image) {
+  const stage=phoneParticles.cached;
+  if (!stage || stage.inUse || stage.level!==phoneParticles.level || phoneArtwork.has(image)) return;
+  const poster=posterCanvas(image);
+  phoneArtwork.set(image,{poster,colors:phoneColors(stage,poster)});
+}
+
+function bindPhonePoster(stage,poster,colors) {
+  const texture=new THREE.CanvasTexture(poster);
+  texture.minFilter=THREE.LinearFilter;
+  texture.generateMipmaps=false;
+  stage.layer.material.uniforms.uPoster.value=texture;
+  const color=stage.points.geometry.attributes.color;
+  color.array.set(colors?.length===color.array.length ? colors : phoneColors(stage,poster));
+  color.needsUpdate=true;
+}
+
+function returnPhoneStage(stage) {
+  stage.renderer.domElement.remove();
+  const tex=stage.layer.material.uniforms.uPoster;
+  tex.value?.dispose();
+  tex.value=null;
+  stage.inUse=false;
+  if (stage.renderer.getContext().isContextLost() || document.hidden) {
+    dropPhoneStage();
+  } else expirePhoneStage();
+}
+
+async function renderPosterParticles(dialog,image,signal,phone=false,onHold) {
   const ratio = image.naturalWidth / image.naturalHeight;
-  const poster = document.createElement('canvas');
-  poster.className = 'resolved-poster';
-  poster.width = Math.min(1600,image.naturalWidth);
-  poster.height = Math.round(poster.width/ratio);
-  const ctx = poster.getContext('2d');
-  ctx.drawImage(image,0,0,poster.width,poster.height);
+  const prepared=phone && phoneArtwork.get(image);
+  const poster=prepared?.poster || posterCanvas(image);
+  if (prepared) phoneArtwork.delete(image);
   dialog.append(poster);
   let renderer, controls, points, layer;
   let scene, camera;
   let frame, timer;
+  let stage, pixelRatio;
   try {
-    scene = new THREE.Scene();
-    camera = new THREE.PerspectiveCamera(45,1,.1,50);
-    camera.position.z = 4;
-    screenVertices ||= loadScreenVertices().catch(error => {
-      screenVertices = null;
-      throw error;
-    });
-    const vertices = await screenVertices;
-    if (signal.aborted) return;
-    renderer = new THREE.WebGLRenderer({alpha:true,antialias:false});
-    dialog.prepend(renderer.domElement);
-    controls = new THREE.OrbitControls(camera, renderer.domElement);
-    controls.enabled = false;
-    const steps = Math.min(dialog.clientWidth,dialog.clientHeight*ratio) < 640 ? 2 : 3;
-    points = createScreenPoints(vertices,poster,steps);
-    layer = createPosterLayer(poster,points.material.uniforms);
-    scene.add(points,layer);
-    renderer.compile(scene,camera);
+    if (phone) {
+      const ready=await warmPhoneStage();
+      if (signal.aborted) return;
+      if (ready.inUse) throw new Error('Poster scene is busy');
+      stage=ready;
+      stage.inUse=true;
+      ({scene,camera,renderer,points,layer}=stage);
+      if (stage.level!==phoneParticles.level) {
+        stage.level=phoneParticles.level;
+        const updated=createScreenPoints(await screenSurface(),null,particleLevels[stage.level].steps);
+        points.geometry.dispose();
+        points.geometry=updated.geometry;
+        points.material.uniforms.uGrid.value.copy(updated.material.uniforms.uGrid.value);
+        updated.material.dispose();
+        if (signal.aborted) { returnPhoneStage(stage); return; }
+      }
+      pixelRatio=particleLevels[stage.level].dpr;
+      bindPhonePoster(stage,poster,prepared?.colors);
+      dialog.prepend(renderer.domElement);
+    } else {
+      scene = new THREE.Scene();
+      camera = new THREE.PerspectiveCamera(45,1,.1,50);
+      camera.position.z = 4;
+      const vertices = await screenSurface();
+      if (signal.aborted) return;
+      renderer = new THREE.WebGLRenderer({alpha:true,antialias:false});
+      dialog.prepend(renderer.domElement);
+      controls = new THREE.OrbitControls(camera, renderer.domElement);
+      controls.enabled = false;
+      const steps = Math.min(dialog.clientWidth,dialog.clientHeight*ratio) < 640 ? 2 : 3;
+      points = createScreenPoints(vertices,poster,steps);
+      layer = createPosterLayer(poster,points.material.uniforms);
+      scene.add(points,layer);
+      renderer.compile(scene,camera);
+    }
   } catch {
     // A static crossfade still uses the selected artwork if WebGL is unavailable.
     controls?.dispose();
-    renderer?.dispose();
+    if (stage) {
+      stage.inUse=false;
+      dropPhoneStage();
+      stage=null;
+    } else renderer?.dispose();
     renderer?.domElement.remove();
     renderer = null;
   }
@@ -238,7 +385,8 @@ async function renderPosterParticles(dialog,image,signal) {
     poster.style.height=width/ratio+'px';
     poster.style.margin='auto';
     if (!renderer) return;
-    renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+    const resolution=Math.min(devicePixelRatio,pixelRatio || 2);
+    if (renderer.getPixelRatio()!==resolution) renderer.setPixelRatio(resolution);
     renderer.setSize(w,h,false);
     camera.aspect=w/h;
     camera.updateProjectionMatrix();
@@ -246,6 +394,7 @@ async function renderPosterParticles(dialog,image,signal) {
     const uniforms=points.material.uniforms;
     uniforms.uScreen.value.set(halfWidth,halfWidth/ratio);
     uniforms.uSize.value=Math.max(1.95,width/260)*renderer.getPixelRatio();
+    if (stage) uniforms.uSize.value*=Math.sqrt(2/particleLevels[stage.level].steps);
   }
   resize();
   window.addEventListener('resize',resize,{signal});
@@ -256,35 +405,58 @@ async function renderPosterParticles(dialog,image,signal) {
   try {
     await new Promise(resolve => {
       signal.addEventListener('abort',resolve,{once:true});
-      let started;
+      let started, previous;
+      let samples=0, slow=0, delayed=false;
       function animate() {
         // The first RAF timestamp can predate shader setup on a cold start.
         const now = performance.now();
         started ??= now;
         const t=Math.min(1,(now-started)/2000);
+        // Ignore one-off stalls. Reduce fill rate during a slow run, and only
+        // change the point grid between posters so existing grains never jump.
+        if (stage && previous && t<.9 && !delayed) {
+          samples++;
+          if (now-previous>23) slow++;
+          if (samples>=12) {
+            if (slow>=4) {
+              delayed=true;
+              phoneParticles.fastRuns=0;
+              phoneParticles.level=Math.max(0,stage.level-1);
+              pixelRatio=stage.level ? particleLevels[phoneParticles.level].dpr : 1;
+              resize();
+            }
+            samples=slow=0;
+          }
+        }
+        previous=now;
         if (renderer) {
           const uniforms=points.material.uniforms;
           uniforms.uTime.value=t*2;
           uniforms.uProgress.value=t;
           renderer.render(scene,camera);
+          if (stage && t>.93) poster.style.opacity=ease(t,.93,1);
         } else {
           poster.style.opacity=ease(t,0,.85);
         }
         if (t<1) frame=requestAnimationFrame(animate);
-        else timer=setTimeout(resolve,500);
+        else {
+          if (stage && !delayed && stage.level<2 && (navigator.deviceMemory || 4)>2 && ++phoneParticles.fastRuns>=2) {
+            phoneParticles.level++;
+            phoneParticles.fastRuns=0;
+          }
+          timer=setTimeout(resolve,500);
+          if (onHold) frame=requestAnimationFrame(onHold);
+        }
       }
       frame=requestAnimationFrame(animate);
     });
   } finally {
     cancelAnimationFrame(frame);
     clearTimeout(timer);
-    controls?.dispose();
-    points?.geometry.dispose();
-    points?.material.dispose();
-    layer?.geometry.dispose();
-    layer?.material.uniforms.uPoster.value.dispose();
-    layer?.material.dispose();
-    renderer?.dispose();
-    renderer?.forceContextLoss();
+    if (stage) returnPhoneStage(stage);
+    else {
+      controls?.dispose();
+      disposeStage({renderer,points,layer});
+    }
   }
 }

@@ -6,6 +6,7 @@
   "scripts": {
     "start": "node server.js",
     "verify:posters": "node tools/verify-posters.cjs",
+    "build:mobile-posters": "node tools/mobile-posters.cjs",
     "test:matching": "node --test tools/matching.test.cjs",
     "add-film": "node tools/add-film.cjs"
   },
