@@ -535,6 +535,11 @@ html:has(.poster-premiere[open]) {overflow:hidden}
   #library .poster:hover .poster-image {filter:none;transform:none}
   .wall-row .film:has(.poster:hover) .strip {opacity:1;transform:none}
 }
+@media (hover:hover) and (pointer:fine) and (prefers-reduced-motion:no-preference) {
+  #library .wall-row .strip {transform:none}
+  #library .poster {transform-origin:center;transition:transform 180ms var(--out)}
+  #library .poster:hover {transform:scale(1.03)}
+}
 #library .poster:focus-visible .poster-image,#library .poster:active:not(:where(.wall-track *)) .poster-image {filter:none}
 .wall-row .film:has(.poster:focus-visible,.poster:active) .strip {opacity:1;transform:none}
 @media(max-width:600px) {
