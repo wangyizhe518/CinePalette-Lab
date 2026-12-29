@@ -1,6 +1,8 @@
 // Native touch scrolling controls inertia. Between gestures a translated track
 // supplies fractional pixels; the native offset only needs occasional rebasing.
 function mountPhoneWall(library, searching, pause, project) {
+  pause.hidden = true;
+  pause.onclick = null;
   const abort = new AbortController();
   const options = {signal:abort.signal, passive:true};
   const rows = new Map();
@@ -154,14 +156,14 @@ function mountPhoneWall(library, searching, pause, project) {
   }
 
   function wake() {
-    if (!frame && !document.hidden && !wallPaused && canLoop && visible.size) frame=requestAnimationFrame(tick);
+    if (!frame && !document.hidden && canLoop && visible.size) frame=requestAnimationFrame(tick);
   }
   function tick(now) {
     frame=0;
     if (previous && now-previous<7.8) { wake(); return; }
     const dt=previous ? Math.min((now-previous)/1000,.05) : 0;
     previous=now;
-    if (wallPaused || document.hidden) return;
+    if (document.hidden) return;
     if (!cancelPremiere && !$('#history').open) {
       for (const row of visible) {
         if (!row.mounted || !row.loop || row.held || row.focused || now<row.resume) continue;
@@ -173,13 +175,6 @@ function mountPhoneWall(library, searching, pause, project) {
     }
     wake();
   }
-  pause.onclick=()=>{
-    wallPaused=!wallPaused;
-    pause.setAttribute('aria-pressed',String(wallPaused));
-    pause.textContent=wallPaused ? '继续滚动' : '暂停滚动';
-    previous=0;
-    wake();
-  };
   const nearby=new IntersectionObserver(entries=>{
     for (const e of entries) {
       const row=rows.get(e.target);
