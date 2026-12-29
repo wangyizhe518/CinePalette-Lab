@@ -519,6 +519,10 @@ html:has(.poster-premiere[open]) {overflow:hidden}
 .wall-row .poster,.wall-row .strip {grid-area:1/1}
 .wall-row .poster {border-radius:9px;outline-offset:-3px;background:#1a1a1a;box-shadow:0 1px #ffffff1a}
 #library .poster-image {filter:grayscale(1) brightness(.78);transition:filter 180ms var(--out)}
+#library .wall-track .poster-image {
+  filter:grayscale(var(--poster-fade,1)) brightness(calc(1 - .22 * var(--poster-fade,1)));
+  transition:none;
+}
 .wall-row .film-title {margin:8px 2px 0;align-items:baseline;gap:4px}
 .wall-row h4 {color:#ddd;font-size:14px}
 .wall-row time {font-size:11px}
@@ -531,7 +535,7 @@ html:has(.poster-premiere[open]) {overflow:hidden}
   #library .poster:hover .poster-image {filter:none;transform:none}
   .wall-row .film:has(.poster:hover) .strip {opacity:1;transform:none}
 }
-#library .poster:focus-visible .poster-image,#library .poster:active .poster-image {filter:none}
+#library .poster:focus-visible .poster-image,#library .poster:active:not(:where(.wall-track *)) .poster-image {filter:none}
 .wall-row .film:has(.poster:focus-visible,.poster:active) .strip {opacity:1;transform:none}
 @media(max-width:600px) {
   .library-filters .search {grid-column:1;grid-row:1}

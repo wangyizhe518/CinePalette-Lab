@@ -78,7 +78,17 @@ function mountPhoneWall(library, searching, pause, project) {
     }
     // Translation is subpixel. At 32 px/s, recalculating 3D corners for every
     // fractional pixel on high refresh displays adds work without visible gain.
-    if (row.lastLeft===null || Math.abs(row.lastLeft-left)>=.75) project(row,left);
+    if (row.lastLeft!==null && Math.abs(row.lastLeft-left)<.75) return;
+    project(row,left);
+
+    // Smoothly hand the color from one poster to the next, in either direction.
+    const center = left + row.width/2;
+    for (let i=Math.max(0,first); i<Math.min(last,row.faces.length); i++) {
+      const distance = Math.abs(i*row.step + row.cardWidth/2 - center);
+      const t = Math.min(1,Math.max(0,(distance/row.step - .08)/.84));
+      const fade = t*t*(3-2*t);
+      row.faces[i].style.setProperty('--poster-fade',fade.toFixed(3));
+    }
   }
 
   function place(row, position, force=false) {
